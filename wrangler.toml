@@ -6,12 +6,9 @@ compatibility_flags = ["nodejs_compat"]
 # Account ID — set via CLOUDFLARE_ACCOUNT_ID env var or here
 # account_id = "your-cloudflare-account-id"
 
-[build]
-command = "npm run build && npx @opennextjs/cloudflare build"
-
-[[assets]]
+[assets]
 directory = ".open-next/assets"
-# Assets served at / by the KV namespace
+binding = "ASSETS"
 
 [vars]
 # Non-secret runtime variables — secrets go in `wrangler secret put`
