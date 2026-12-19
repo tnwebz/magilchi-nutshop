@@ -252,21 +252,25 @@ export default function SettingsPage() {
     }
   }
 
+  const [stuckItems, setStuckItems] = useState<any[]>([]);
+
   async function loadDeviceInfo() {
     if (typeof window === "undefined") return;
     try {
       const { getDB } = await import("@/lib/offline/db");
       const db = getDB();
-      const [config, meta, pendingCount, failedCount] = await Promise.all([
+      const [config, meta, pendingCount, failedCount, items] = await Promise.all([
         db.deviceConfig.get("config"),
         db.syncMeta.get("sync"),
         db.syncQueue.where("status").anyOf(["pending", "retry_required"]).count(),
         db.syncQueue.where("status").equals("rejected").count(),
+        db.syncQueue.where("status").anyOf(["pending", "retry_required", "rejected", "exhausted"]).toArray(),
       ]);
       setDeviceId(config?.device_id?.slice(0, 8).toUpperCase() ?? "—");
       setLastSync(meta?.last_orders_sync ? new Date(meta.last_orders_sync).toLocaleString("en-IN") : "Never");
       setPendingOrders(String(pendingCount));
       setFailedOps(String(failedCount));
+      setStuckItems(items);
     } catch {}
   }
 
@@ -274,11 +278,21 @@ export default function SettingsPage() {
     setSyncing(true);
     try {
       const { runSync } = await import("@/lib/sync/engine");
-      await runSync();
+      await runSync(true);
       await loadDeviceInfo();
     } finally {
       setSyncing(false);
     }
+  }
+
+  async function clearStuckQueue() {
+    if (!confirm("Clear all stuck pending/failed sync items from this device?")) return;
+    try {
+      const { getDB } = await import("@/lib/offline/db");
+      const db = getDB();
+      await db.syncQueue.where("status").anyOf(["pending", "retry_required", "rejected", "exhausted"]).delete();
+      await loadDeviceInfo();
+    } catch {}
   }
 
   useEffect(() => { loadSettings(); loadDeviceInfo(); }, []);
@@ -439,7 +453,7 @@ export default function SettingsPage() {
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="primary" onClick={triggerSync} loading={syncing}>
                   <RefreshCw className={`h-4 w-4 mr-1 ${syncing ? "animate-spin" : ""}`} />
                   {syncing ? "Syncing…" : "Sync Now"}
@@ -447,7 +461,36 @@ export default function SettingsPage() {
                 <Button size="sm" variant="outline" onClick={loadDeviceInfo}>
                   Refresh
                 </Button>
+                {stuckItems.length > 0 && (
+                  <Button size="sm" variant="destructive" onClick={clearStuckQueue}>
+                    Clear Stuck ({stuckItems.length})
+                  </Button>
+                )}
               </div>
+
+              {stuckItems.length > 0 && (
+                <div className="border border-border rounded-lg divide-y divide-border overflow-hidden">
+                  {stuckItems.map((item) => {
+                    let billNum = item.local_id?.slice(0, 8);
+                    try {
+                      billNum = JSON.parse(item.payload)?.bill_number ?? billNum;
+                    } catch {}
+                    return (
+                      <div key={item.id ?? item.local_id} className="p-3 bg-bg-secondary/40 text-xs space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-text-primary">{billNum}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-semibold">
+                            {item.status} · retry {item.retry_count ?? 0}
+                          </span>
+                        </div>
+                        {item.error_message && (
+                          <p className="text-red-600 break-words">{item.error_message}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

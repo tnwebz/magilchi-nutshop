@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Plus, Search, Edit2, Eye, EyeOff, Package, Archive, RotateCcw,
   TrendingUp, History, ChevronDown, ChevronUp, Download, Folder,
-  FolderOpen, X, Check, AlertTriangle, Image as ImageIcon
+  FolderOpen, X, Check, AlertTriangle, Image as ImageIcon, Trash2, Bell
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -125,9 +125,45 @@ export default function ProductsPage() {
     const { error: err } = await (supabase.from("products") as any)
       .update({ is_archived: !restore, updated_at: new Date().toISOString() })
       .eq("id", product.id);
-    if (err) { showError("Failed to archive product"); return; }
+    if (err) { showError("Failed to archive product: " + err.message); return; }
     setModal({ kind: "none" });
     success(restore ? "Product restored" : "Product archived");
+    loadData();
+  }
+
+  async function deleteProduct(product: ProductRow) {
+    if (!confirm(`Permanently delete "${product.name}"? This cannot be undone.`)) return;
+    const supabase = createClient();
+    const { error: err } = await (supabase.from("products") as any)
+      .delete()
+      .eq("id", product.id);
+    if (err) {
+      showError("Delete failed (try archiving if linked to past orders): " + err.message);
+      return;
+    }
+    success(`"${product.name}" deleted`);
+    loadData();
+  }
+
+  async function setMinStockAlert(product: ProductRow) {
+    const currentKg = (product.min_stock_alert_grams / 1000).toString();
+    const input = prompt(`Set minimum stock alert quantity (in kg) for "${product.name}":`, currentKg);
+    if (input === null) return;
+    const kg = parseFloat(input);
+    if (isNaN(kg) || kg < 0) {
+      showError("Enter a valid non-negative number in kg");
+      return;
+    }
+    const grams = Math.round(kg * 1000);
+    const supabase = createClient();
+    const { error: err } = await (supabase.from("products") as any)
+      .update({ min_stock_alert_grams: grams, updated_at: new Date().toISOString() })
+      .eq("id", product.id);
+    if (err) {
+      showError("Failed to update alert: " + err.message);
+      return;
+    }
+    success(`Min stock alert for "${product.name}" set to ${kg} kg`);
     loadData();
   }
 
@@ -350,7 +386,16 @@ export default function ProductsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right text-text-secondary text-xs hidden lg:table-cell">
-                      {product.current_stock_grams > 0 ? `${(product.current_stock_grams / 1000).toFixed(2)}kg` : "—"}
+                      <div className="flex flex-col items-end">
+                        <span className={product.min_stock_alert_grams > 0 && product.current_stock_grams > 0 && product.current_stock_grams <= product.min_stock_alert_grams ? "text-status-warning font-semibold" : ""}>
+                          {product.current_stock_grams > 0 ? `${(product.current_stock_grams / 1000).toFixed(2)}kg` : "—"}
+                        </span>
+                        {product.min_stock_alert_grams > 0 && (
+                          <span className="text-[10px] text-text-muted">
+                            Alert: {(product.min_stock_alert_grams / 1000).toFixed(1)}kg
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-center">
                       <Badge variant={product.is_available ? "success" : "error"} className="text-2xs">
@@ -360,25 +405,31 @@ export default function ProductsPage() {
                     <td className="px-4 py-3 text-center">
                       <div className="flex items-center justify-center gap-0.5">
                         {!product.is_archived && (
-                          <button onClick={() => toggleAvailability(product)} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-text-primary transition-colors" title={product.is_available ? "Mark sold out" : "Mark available"}>
+                          <button type="button" onClick={() => toggleAvailability(product)} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-text-primary transition-colors cursor-pointer" title={product.is_available ? "Mark sold out" : "Mark available"}>
                             {product.is_available ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                           </button>
                         )}
-                        <button onClick={() => setModal({ kind: "edit_product", product })} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-text-primary transition-colors" title="Edit">
+                        <button type="button" onClick={() => setModal({ kind: "edit_product", product })} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-text-primary transition-colors cursor-pointer" title="Edit product">
                           <Edit2 className="h-3.5 w-3.5" />
                         </button>
-                        <button onClick={() => setModal({ kind: "price_history", product })} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-text-primary transition-colors" title="Price history">
+                        <button type="button" onClick={() => setMinStockAlert(product)} className="p-1.5 rounded hover:bg-amber-50 text-text-muted hover:text-amber-600 transition-colors cursor-pointer" title="Set minimum stock alert (kg)">
+                          <Bell className="h-3.5 w-3.5" />
+                        </button>
+                        <button type="button" onClick={() => setModal({ kind: "price_history", product })} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-text-primary transition-colors cursor-pointer" title="Price history">
                           <History className="h-3.5 w-3.5" />
                         </button>
                         {product.is_archived ? (
-                          <button onClick={() => archiveProduct(product, true)} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-status-success transition-colors" title="Restore">
+                          <button type="button" onClick={() => archiveProduct(product, true)} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-status-success transition-colors cursor-pointer" title="Restore">
                             <RotateCcw className="h-3.5 w-3.5" />
                           </button>
                         ) : (
-                          <button onClick={() => setModal({ kind: "archive_product", product })} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-status-error transition-colors" title="Archive">
+                          <button type="button" onClick={() => setModal({ kind: "archive_product", product })} className="p-1.5 rounded hover:bg-bg-secondary text-text-muted hover:text-amber-600 transition-colors cursor-pointer" title="Archive">
                             <Archive className="h-3.5 w-3.5" />
                           </button>
                         )}
+                        <button type="button" onClick={() => deleteProduct(product)} className="p-1.5 rounded hover:bg-red-50 text-text-muted hover:text-red-600 transition-colors cursor-pointer" title="Delete permanently">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -846,9 +897,6 @@ function CategoryFormModal({
 }) {
   const { error: showError } = useToast();
   const [name, setName] = useState(category?.name ?? "");
-  const [displayOrder, setDisplayOrder] = useState(
-    category ? String(category.display_order) : String(categories.filter(c => !c.is_archived).length)
-  );
   const [saving, setSaving] = useState(false);
 
   async function handleSave() {
@@ -858,18 +906,25 @@ function CategoryFormModal({
       const supabase = createClient();
       const now = new Date().toISOString();
       if (category) {
-        await (supabase.from("categories") as any)
-          .update({ name: name.trim(), display_order: parseInt(displayOrder || "0"), updated_at: now })
+        const { error: err } = await (supabase.from("categories") as any)
+          .update({ name: name.trim(), updated_at: now })
           .eq("id", category.id);
+        if (err) throw err;
       } else {
-        await (supabase.from("categories") as any).insert({
-          shop_id: null,
+        const maxOrder = categories.reduce((m, c) => Math.max(m, c.display_order ?? 0), 0);
+        const { data: { user } } = await supabase.auth.getUser();
+        const { data: profile } = user
+          ? await (supabase.from("profiles") as any).select("shop_id").eq("id", user.id).single()
+          : { data: null };
+        const { error: err } = await (supabase.from("categories") as any).insert({
+          shop_id: profile?.shop_id ?? null,
           name: name.trim(),
-          display_order: parseInt(displayOrder || "0"),
+          display_order: maxOrder + 1,
           is_archived: false,
           created_at: now,
           updated_at: now,
         });
+        if (err) throw err;
       }
       onSaved();
     } catch (e: any) {
@@ -890,10 +945,6 @@ function CategoryFormModal({
           <div>
             <label className="text-xs font-medium text-text-secondary mb-1 block">Name *</label>
             <Input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Dryfruits" autoFocus />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-text-secondary mb-1 block">Display Order</label>
-            <Input type="number" min={0} value={displayOrder} onChange={e => setDisplayOrder(e.target.value)} />
           </div>
         </div>
         <div className="flex justify-end gap-2">
