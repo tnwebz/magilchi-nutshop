@@ -137,11 +137,11 @@ export function AppShell({ children, title }: AppShellProps) {
     }
   }, [cashierName]);
 
-  const runSyncNow = useCallback(async () => {
+  const runSyncNow = useCallback(async (force = false) => {
     if (syncing || !navigator.onLine) return;
     setSyncing(true);
     try {
-      await runSync();
+      await runSync(force);
       await refreshSyncMeta();
       // Update last sync time in meta
       if (typeof window !== "undefined") {
@@ -196,7 +196,7 @@ export function AppShell({ children, title }: AppShellProps) {
             lastSync,
             cashierName,
           }}
-          onSyncNow={runSyncNow}
+          onSyncNow={() => runSyncNow(true)}
           syncing={syncing}
         />
         {showBackupReminder && (

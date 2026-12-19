@@ -101,12 +101,12 @@ export async function enqueueSync(
   });
 }
 
-export async function runSync(): Promise<{ synced: number; failed: number; skipped: number }> {
+export async function runSync(force = false): Promise<{ synced: number; failed: number; skipped: number }> {
   if (typeof window === "undefined") return { synced: 0, failed: 0, skipped: 0 };
   if (isSyncing) return { synced: 0, failed: 0, skipped: -1 };
 
-  // Cross-tab leader election: skip if another tab claimed leadership within 30s
-  if (!isSyncLeader()) return { synced: 0, failed: 0, skipped: -2 };
+  // Cross-tab leader election: skip for background runs if another tab claimed leadership within 30s
+  if (!force && !isSyncLeader()) return { synced: 0, failed: 0, skipped: -2 };
   claimSyncLeadership();
 
   isSyncing = true;
@@ -133,13 +133,13 @@ export async function runSync(): Promise<{ synced: number; failed: number; skipp
       }
     }
 
-    // Get pending items that are ready to retry
+    // Get pending items — when user manually clicks Sync (force=true), ignore backoff timer
     const pending = await db.syncQueue
       .where("status")
       .anyOf(["pending", "retry_required"])
       .toArray();
 
-    const ready = pending.filter((item) => item.next_retry_at <= now);
+    const ready = force ? pending : pending.filter((item) => item.next_retry_at <= now);
 
     for (const item of ready) {
       if (signal.aborted) break;
