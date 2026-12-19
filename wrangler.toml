@@ -3,28 +3,11 @@ main = ".open-next/worker.js"
 compatibility_date = "2024-11-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Account ID — set via CLOUDFLARE_ACCOUNT_ID env var or here
-# account_id = "your-cloudflare-account-id"
+keep_vars = true
 
 [assets]
 directory = ".open-next/assets"
 binding = "ASSETS"
 
-[vars]
-# Non-secret runtime variables — secrets go in `wrangler secret put`
-NEXT_PUBLIC_SUPABASE_URL = ""
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = ""
-
-# Secrets — set with:
-#   wrangler secret put SUPABASE_SECRET_KEY
-#   wrangler secret put ADMIN_MIGRATION_SECRET
-
-# [[ Cloudflare R2 (optional — for product image uploads) ]]
-# [[r2_buckets]]
-# binding = "PRODUCT_IMAGES"
-# bucket_name = "nutshop-product-images"
-
-# [[ KV for edge caching (optional) ]]
-# [[kv_namespaces]]
-# binding = "CACHE"
-# id = "your-kv-namespace-id"
+[observability]
+enabled = true
