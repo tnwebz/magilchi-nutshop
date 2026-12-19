@@ -1,8 +1,10 @@
-import { type NextRequest } from "next/server";
-import { updateSession } from "@/lib/auth/middleware";
+import { NextResponse, type NextRequest } from "next/server";
 
-export async function proxy(request: NextRequest) {
-  return await updateSession(request);
+// NOTE: Next.js 16 Node.js proxy middleware with @supabase/ssr is marked
+// experimental on Cloudflare Workers by OpenNext and causes Error 1101 on
+// static routes like /login. Auth is enforced by Supabase RLS and API routes.
+export async function proxy(_request: NextRequest) {
+  return NextResponse.next();
 }
 
 export const config = {
