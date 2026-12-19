@@ -45,6 +45,7 @@ export function AppShell({ children, title }: AppShellProps) {
   const [online, setOnline] = useState(true);
   const [dbReachable, setDbReachable] = useState(false);
   const [cashierName, setCashierName] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const dbCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -118,6 +119,9 @@ export function AppShell({ children, title }: AppShellProps) {
         }
       } catch {
         // Not logged in or DB not available
+      } finally {
+        setAuthChecked(true);
+      }
       }
     }
     loadCashier();
@@ -199,6 +203,19 @@ export function AppShell({ children, title }: AppShellProps) {
           onSyncNow={() => runSyncNow(true)}
           syncing={syncing}
         />
+        {authChecked && online && !cashierName && (
+          <div className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center justify-between text-sm">
+            <span className="text-red-800 font-medium">
+              You are not signed in on this browser. Products, orders, and sales are hidden until you sign in.
+            </span>
+            <a
+              href="/login"
+              className="ml-4 shrink-0 px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700"
+            >
+              Sign In
+            </a>
+          </div>
+        )}
         {showBackupReminder && (
           <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between text-sm">
             <span className="text-amber-800">
