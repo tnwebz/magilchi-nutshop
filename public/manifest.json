@@ -1,0 +1,32 @@
+{
+  "name": "NutShop POS",
+  "short_name": "NutShop",
+  "description": "Retail POS and inventory management for nuts and dry fruits",
+  "start_url": "/billing",
+  "display": "standalone",
+  "orientation": "landscape",
+  "theme_color": "#302219",
+  "background_color": "#F5F2EC",
+  "categories": ["business", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New Bill",
+      "url": "/billing",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

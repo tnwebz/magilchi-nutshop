@@ -1,0 +1,203 @@
+@import "tailwindcss";
+@config "../tailwind.config.ts";
+
+@layer base {
+  :root {
+    --background: 210 40% 98%;
+    --foreground: 240 10% 4%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 4%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 4%;
+    --primary: 222 47% 11%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 161 94% 30%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
+    --ring: 161 94% 30%;
+    --radius: 12px;
+
+    /* Minimalistic elevation tokens (no lighting/glow effects) */
+    --clay-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.03);
+    --clay-shadow-hover: 0 8px 20px rgba(0, 0, 0, 0.07), 0 2px 6px rgba(0, 0, 0, 0.03);
+    --clay-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+    --clay-shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+    --clay-shadow-dark: 0 12px 32px rgba(0, 0, 0, 0.16);
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+    border-color: #E2E8F0;
+  }
+
+  body {
+    @apply bg-bg-main text-text-primary font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Tabular numbers for financial data */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Custom scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(158, 151, 144, 0.4);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(117, 110, 101, 0.6);
+  }
+}
+
+@layer utilities {
+  .clay-card {
+    background: #FFFFFF;
+    box-shadow: var(--clay-shadow);
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 200ms ease;
+  }
+
+  .clay-card-hover:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--clay-shadow-hover);
+    border-color: #CBD5E1;
+  }
+
+  .clay-card-hover:active {
+    transform: translateY(0px) scale(0.99);
+    box-shadow: var(--clay-shadow-sm);
+  }
+
+  .clay-surface {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+  }
+
+  .clay-inset {
+    background: #F1F5F9;
+    border: 1px solid #E2E8F0;
+    box-shadow: var(--clay-shadow-inset);
+  }
+
+  .clay-btn {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 180ms ease;
+  }
+
+  .clay-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  }
+
+  .clay-btn:active:not(:disabled) {
+    transform: translateY(0px) scale(0.98);
+  }
+
+  .clay-sidebar {
+    background: #0F172A;
+    box-shadow: var(--clay-shadow-dark);
+  }
+
+  .animate-clay-float {
+    /* Kept subtle/static for minimal aesthetic */
+  }
+
+  .animate-clay-fade-up {
+    animation: clay-fade-up 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@keyframes clay-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+}
+
+/* ============================================================
+   Responsive Media Queries — Mobile / Tablet / Laptop / Desktop
+   ============================================================ */
+
+html, body {
+  max-width: 100vw;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Mobile (up to 639px) */
+@media (max-width: 639px) {
+  html {
+    font-size: 14px;
+  }
+
+  .clay-card {
+    border-radius: 12px;
+  }
+
+  /* Prevent iOS zoom on input focus */
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Tablet (640px – 1023px) */
+@media (min-width: 640px) and (max-width: 1023px) {
+  html {
+    font-size: 14.5px;
+  }
+}
+
+/* Laptop (1024px – 1439px) */
+@media (min-width: 1024px) and (max-width: 1439px) {
+  html {
+    font-size: 15px;
+  }
+}
+
+/* Desktop / Large Widescreen (1440px+) */
+@media (min-width: 1440px) {
+  html {
+    font-size: 16px;
+  }
+}
+
+/* Touch devices: ensure comfortable tap targets */
+@media (pointer: coarse) {
+  button, a, [role="button"] {
+    min-height: 36px;
+  }
+}
+
+/* Respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
