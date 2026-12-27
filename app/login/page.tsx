@@ -40,11 +40,13 @@ export default function LoginPage() {
       <div className="w-full max-w-sm animate-clay-fade-up">
         {/* Logo */}
         <div className="flex flex-col items-center mb-8">
-          <div className="animate-clay-float flex items-center justify-center w-16 h-16 rounded-3xl bg-gradient-to-br from-brand-brown-light to-brand-brown mb-4 shadow-[var(--clay-shadow-dark)] border border-white/15">
-            <Leaf className="h-8 w-8 text-bg-main" />
-          </div>
-          <h1 className="text-2xl font-bold text-text-primary tracking-tight">NutShop POS</h1>
-          <p className="text-sm text-text-secondary mt-1">Sign in to continue</p>
+          <img
+            src="/icons/logo.png"
+            alt="MAGILCHI STORES"
+            className="w-16 h-16 rounded-2xl object-contain bg-white p-1 mb-4 shadow-card border border-border"
+          />
+          <h1 className="text-2xl font-bold text-[#172D27] tracking-tight">MAGILCHI STORES</h1>
+          <p className="text-sm text-text-secondary mt-1">Admin Sign In</p>
         </div>
 
         {/* Form */}

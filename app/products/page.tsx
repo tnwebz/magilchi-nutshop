@@ -61,6 +61,35 @@ type ModalType =
   | { kind: "edit_category"; category: CategoryRow }
   | { kind: "archive_category"; category: CategoryRow };
 
+async function resolveShopId(supabase: ReturnType<typeof createClient>): Promise<string | null> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await (supabase.from("profiles") as any)
+        .select("shop_id")
+        .eq("id", user.id)
+        .single();
+      if (profile?.shop_id) return profile.shop_id;
+    }
+    const { data: shop } = await (supabase.from("shops") as any)
+      .select("id")
+      .limit(1)
+      .single();
+    return shop?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Failed to read image"));
+    reader.readAsDataURL(file);
+  });
+}
+
 function Spinner() {
   return (
     <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
@@ -103,6 +132,12 @@ export default function ProductsPage() {
       }
       setCategories(cats);
       setProducts(prods);
+
+      // Keep offline IndexedDB catalog in sync with any product/category edits
+      try {
+        const { updateCatalogCache } = await import("@/lib/offline/catalog");
+        await updateCatalogCache((catRes.data ?? []) as any[], (prodRes.data ?? []) as any[]);
+      } catch {}
     } catch (e: any) {
       showError("Failed to load products: " + e.message);
     } finally {
@@ -142,6 +177,25 @@ export default function ProductsPage() {
       return;
     }
     success(`"${product.name}" deleted`);
+    loadData();
+  }
+
+  async function deleteCategory(cat: CategoryRow) {
+    if ((cat.product_count ?? 0) > 0) {
+      showError(`Cannot delete "${cat.name}" while it has ${cat.product_count} active products. Move or archive them first.`);
+      return;
+    }
+    if (!confirm(`Permanently delete category "${cat.name}"? This cannot be undone.`)) return;
+    const supabase = createClient();
+    const { error: err } = await (supabase.from("categories") as any)
+      .delete()
+      .eq("id", cat.id);
+    if (err) {
+      showError("Delete category failed (try archiving if products reference it): " + err.message);
+      return;
+    }
+    success(`Category "${cat.name}" deleted`);
+    if (catFilter === cat.id) setCatFilter(null);
     loadData();
   }
 
@@ -200,10 +254,32 @@ export default function ProductsPage() {
     soldOut: products.filter(p => !p.is_archived && !p.is_available).length,
   };
 
+  const lowStockProducts = products.filter(
+    p => !p.is_archived && p.min_stock_alert_grams > 0 && p.current_stock_grams > 0 && p.current_stock_grams <= p.min_stock_alert_grams
+  );
+
   const activeCats = categories.filter(c => !c.is_archived);
 
   return (
     <div className="p-4 space-y-4">
+      {/* Low Stock Alert Banner */}
+      {lowStockProducts.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex items-start gap-3">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="flex-1 text-xs text-amber-900">
+            <span className="font-bold">
+              Low Stock Alert ({lowStockProducts.length} {lowStockProducts.length === 1 ? "product" : "products"} reached minimum quantity):
+            </span>{" "}
+            {lowStockProducts.map((p, idx) => (
+              <span key={p.id}>
+                {idx > 0 && " • "}
+                <span className="font-semibold">{p.name}</span>{" "}
+                ({(p.current_stock_grams / 1000).toFixed(2)}kg / min {(p.min_stock_alert_grams / 1000).toFixed(1)}kg)
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
@@ -250,16 +326,24 @@ export default function ProductsPage() {
                 <div key={cat.id} className="p-3 flex flex-col gap-1">
                   <p className="text-sm font-medium text-text-primary truncate">{cat.name}</p>
                   <p className="text-xs text-text-secondary">{cat.product_count} products</p>
-                  <div className="flex gap-1 mt-1">
+                  <div className="flex gap-1.5 mt-1 items-center">
                     <button
+                      type="button"
                       onClick={() => setModal({ kind: "edit_category", category: cat })}
                       className="text-xs text-olive hover:underline"
                     >Edit</button>
                     <span className="text-border">·</span>
                     <button
+                      type="button"
                       onClick={() => setModal({ kind: "archive_category", category: cat })}
-                      className="text-xs text-text-muted hover:text-status-error hover:underline"
+                      className="text-xs text-text-muted hover:text-amber-600 hover:underline"
                     >Archive</button>
+                    <span className="text-border">·</span>
+                    <button
+                      type="button"
+                      onClick={() => deleteCategory(cat)}
+                      className="text-xs text-text-muted hover:text-status-error hover:underline"
+                    >Delete</button>
                   </div>
                 </div>
               ))}
@@ -506,9 +590,13 @@ export default function ProductsPage() {
           danger={!modal.category.is_archived}
           onConfirm={async () => {
             const supabase = createClient();
-            await (supabase.from("categories") as any)
+            const { error: err } = await (supabase.from("categories") as any)
               .update({ is_archived: !modal.category.is_archived, updated_at: new Date().toISOString() })
               .eq("id", (modal as any).category.id);
+            if (err) {
+              showError("Failed to update category: " + err.message);
+              return;
+            }
             setModal({ kind: "none" });
             loadData();
             success(modal.category.is_archived ? "Category restored" : "Category archived");
@@ -570,17 +658,21 @@ function ProductFormModal({
     setSaving(true);
     try {
       const supabase = createClient();
-      let imageUrl = product?.image_url ?? null;
+      const shopId = await resolveShopId(supabase);
+      let imageUrl: string | null = imagePreview ? (product?.image_url ?? null) : null;
 
       if (imageFile) {
-        const ext = imageFile.name.split(".").pop();
+        const ext = imageFile.name.split(".").pop() || "webp";
         const path = `products/${Date.now()}.${ext}`;
         const { error: upErr } = await supabase.storage
           .from("product-images")
-          .upload(path, imageFile, { upsert: true });
+          .upload(path, imageFile, { upsert: true, contentType: imageFile.type });
         if (!upErr) {
           const { data: urlData } = supabase.storage.from("product-images").getPublicUrl(path);
           imageUrl = urlData.publicUrl;
+        } else {
+          // Fallback to compressed base64 Data URL (~200KB) if storage bucket is unavailable
+          imageUrl = await fileToDataUrl(imageFile);
         }
       }
 
@@ -602,31 +694,29 @@ function ProductFormModal({
       };
 
       if (product) {
-        // Update
+        const priceChanged = pricePaise !== product.selling_price_per_kg_paise;
+        const nextVersion = priceChanged ? (product.price_version ?? 1) + 1 : (product.price_version ?? 1);
         const { error: upErr } = await (supabase.from("products") as any)
-          .update(payload)
+          .update({ ...payload, price_version: nextVersion })
           .eq("id", product.id);
         if (upErr) throw upErr;
 
-        // Record price history if price changed
-        if (pricePaise !== product.selling_price_per_kg_paise) {
+        // Record price history if price changed (non-blocking if shopId missing)
+        if (priceChanged && shopId) {
           await (supabase.from("product_price_history") as any).insert({
             product_id: product.id,
-            shop_id: null,
+            shop_id: shopId,
             old_price_paise: product.selling_price_per_kg_paise,
             new_price_paise: pricePaise,
-            price_version: (product.price_version ?? 1) + 1,
+            price_version: nextVersion,
             changed_at: now,
           });
-          await (supabase.from("products") as any)
-            .update({ price_version: (product.price_version ?? 1) + 1 })
-            .eq("id", product.id);
         }
       } else {
-        // Insert
+        if (!shopId) throw new Error("Shop profile not found. Please sign in or configure your shop.");
         const { error: insErr } = await (supabase.from("products") as any).insert({
           ...payload,
-          shop_id: null,
+          shop_id: shopId,
           current_stock_grams: 0,
           price_version: 1,
           is_archived: false,
@@ -773,23 +863,28 @@ function ChangePriceModal({
     setSaving(true);
     try {
       const supabase = createClient();
+      const shopId = await resolveShopId(supabase);
       const now = new Date().toISOString();
       const newVersion = (product.price_version ?? 1) + 1;
 
-      await (supabase.from("product_price_history") as any).insert({
-        product_id: product.id,
-        shop_id: null,
-        old_price_paise: product.selling_price_per_kg_paise,
-        new_price_paise: pricePaise,
-        price_version: newVersion,
-        changed_at: now,
-      });
-      await (supabase.from("products") as any)
+      const { error: upErr } = await (supabase.from("products") as any)
         .update({ selling_price_per_kg_paise: pricePaise, price_version: newVersion, updated_at: now })
         .eq("id", product.id);
+      if (upErr) throw upErr;
+
+      if (shopId) {
+        await (supabase.from("product_price_history") as any).insert({
+          product_id: product.id,
+          shop_id: shopId,
+          old_price_paise: product.selling_price_per_kg_paise,
+          new_price_paise: pricePaise,
+          price_version: newVersion,
+          changed_at: now,
+        });
+      }
       onSaved();
     } catch (e: any) {
-      showError(e.message);
+      showError(e.message || "Failed to update price");
     } finally {
       setSaving(false);
     }
@@ -912,12 +1007,10 @@ function CategoryFormModal({
         if (err) throw err;
       } else {
         const maxOrder = categories.reduce((m, c) => Math.max(m, c.display_order ?? 0), 0);
-        const { data: { user } } = await supabase.auth.getUser();
-        const { data: profile } = user
-          ? await (supabase.from("profiles") as any).select("shop_id").eq("id", user.id).single()
-          : { data: null };
+        const shopId = await resolveShopId(supabase);
+        if (!shopId) throw new Error("Shop profile not found. Please sign in.");
         const { error: err } = await (supabase.from("categories") as any).insert({
-          shop_id: profile?.shop_id ?? null,
+          shop_id: shopId,
           name: name.trim(),
           display_order: maxOrder + 1,
           is_archived: false,

@@ -215,15 +215,27 @@ export default function AnalyticsPage() {
         end = bounds.end;
       }
 
-      const { data: rawOrders } = await supabase
-        .from("orders")
-        .select(
-          "grand_total_paise, amount_outstanding_paise, created_at, order_items(product_name_snapshot, category_name_snapshot, quantity_grams, final_amount_paise), payments(method, amount_paise)"
-        )
-        .eq("status", "completed")
-        .gte("created_at", start.toISOString())
-        .lt("created_at", end.toISOString())
-        .order("created_at");
+      const [{ data: rawOrders }, { data: prodCatalog }] = await Promise.all([
+        supabase
+          .from("orders")
+          .select(
+            "grand_total_paise, amount_outstanding_paise, created_at, order_items(product_name_snapshot, category_name_snapshot, quantity_grams, final_amount_paise), payments(method, amount_paise)"
+          )
+          .eq("status", "completed")
+          .gte("created_at", start.toISOString())
+          .lt("created_at", end.toISOString())
+          .order("created_at"),
+        supabase
+          .from("products")
+          .select("name, categories(name)"),
+      ]);
+
+      const productCategoryMap: Record<string, string> = {};
+      for (const prod of (prodCatalog ?? []) as any[]) {
+        if (prod.name && prod.categories?.name) {
+          productCategoryMap[prod.name] = prod.categories.name;
+        }
+      }
 
       // Fetch previous period total for real Change %
       const spanMs = end.getTime() - start.getTime();
@@ -308,7 +320,8 @@ export default function AnalyticsPage() {
           totalWeight += item.quantity_grams;
           totalUnits += 1;
           const key = item.product_name_snapshot;
-          const catName = item.category_name_snapshot ?? "Other";
+          const rawCat = typeof item.category_name_snapshot === "string" ? item.category_name_snapshot.trim() : "";
+          const catName = rawCat || productCategoryMap[key] || "Uncategorized";
           if (!productMap[key]) {
             productMap[key] = {
               name: key,
@@ -915,17 +928,63 @@ export default function AnalyticsPage() {
                 </div>
               </div>
 
+              {/* Sales by Category Breakdown */}
+              {data.catStats.length > 0 && (
+                <div className="rounded-xl border border-border bg-[#FAF8F4] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-text-primary uppercase tracking-wider">Sales by Category</span>
+                    <span className="text-[11px] text-text-muted">Click a category to filter</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {data.catStats.map((cat: any) => {
+                      const pct = data.grossSales > 0 ? Math.round((cat.revenue / data.grossSales) * 100) : 0;
+                      const isActive = catFilter === cat.name;
+                      return (
+                        <button
+                          key={cat.name}
+                          onClick={() => setCatFilter(isActive ? null : cat.name)}
+                          className={`text-left rounded-lg border p-2.5 transition-all ${
+                            isActive
+                              ? "border-brand-brown bg-white shadow-sm ring-1 ring-brand-brown"
+                              : "border-border bg-white hover:border-olive"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="font-semibold text-text-primary truncate">{cat.name}</span>
+                            <span className="font-bold tabular-nums text-text-primary">{formatPaise(cat.revenue)}</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-bg-secondary overflow-hidden mb-1">
+                            <div className="h-full rounded-full bg-emerald-600" style={{ width: `${Math.max(3, pct)}%` }} />
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-text-muted">
+                            <span>{cat.count} items sold</span>
+                            <span>{pct}% share</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* 4-Column Summary Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-3 px-4 rounded-xl bg-[#FAF8F4] border border-border">
                 <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Total Units Sold</div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    {catFilter ? `${catFilter} Units` : "Total Units Sold"}
+                  </div>
                   <div className="text-lg font-bold text-text-primary tabular-nums mt-0.5">
-                    {data.totalUnits} <span className="text-xs font-normal text-text-muted">items</span>
+                    {filteredProducts.reduce((s: number, p: any) => s + p.count, 0)}{" "}
+                    <span className="text-xs font-normal text-text-muted">items</span>
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Total Product Sales</div>
-                  <div className="text-lg font-bold text-amber-700 tabular-nums mt-0.5">{formatPaise(data.grossSales)}</div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    {catFilter ? `${catFilter} Sales` : "Total Product Sales"}
+                  </div>
+                  <div className="text-lg font-bold text-amber-700 tabular-nums mt-0.5">
+                    {formatPaise(filteredProducts.reduce((s: number, p: any) => s + p.revenue, 0))}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Top Category</div>

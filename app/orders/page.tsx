@@ -1,19 +1,88 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { Search, Printer, X, ChevronDown, Ban, CreditCard } from "lucide-react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { Search, Printer, X, ChevronDown, Ban, CreditCard, RefreshCw, AlertCircle, ArrowLeft } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { createClient } from "@/lib/supabase/client";
 import { formatPaise, formatWeight } from "@/lib/pricing/calculations";
-import { formatISTDateTime } from "@/lib/timezone/ist";
+import { formatISTDateTime, getDateRangeBoundaries, getISTDateFromUTC } from "@/lib/timezone/ist";
 import { useToast } from "@/components/ui/toast-provider";
 import { generateReceipt } from "@/lib/printer/receipt";
 import { getPrinterTransport } from "@/lib/printer/transport";
+import type { LocalOrderRecord } from "@/lib/offline/db";
 
 const PAGE_SIZE = 30;
+
+interface ServerOrderItem {
+  id?: string;
+  product_id?: string;
+  product_name_snapshot: string;
+  category_id_snapshot?: string;
+  category_name_snapshot?: string;
+  quantity_grams: number;
+  price_per_kg_paise_snapshot: number;
+  price_version_snapshot?: number;
+  raw_amount_paise?: number;
+  rounding_adj_paise: number;
+  final_amount_paise: number;
+}
+
+interface ServerPayment {
+  id: string;
+  method: string;
+  amount_paise: number;
+  reference: string | null;
+}
+
+interface ServerOrderRow extends OrderSummary {
+  client_order_id?: string;
+  shop_id?: string;
+  device_id?: string | null;
+  cashier_id?: string | null;
+  customer_phone_snapshot?: string | null;
+  subtotal_paise?: number;
+  total_rounding_adj_paise?: number;
+  amount_paid_paise?: number;
+  sale_date_ist?: string;
+  order_items?: ServerOrderItem[];
+  payments?: ServerPayment[];
+}
+
+function localToOrderDetail(local: LocalOrderRecord): OrderDetail {
+  return {
+    id: local.server_id ?? local.local_id,
+    bill_number: local.bill_number,
+    grand_total_paise: local.grand_total_paise,
+    payment_method: local.payment_method,
+    payment_status: local.payment_status,
+    status: "completed",
+    created_at: local.created_at,
+    sync_status: local.sync_status,
+    customer_name_snapshot: local.customer_name,
+    amount_outstanding_paise: local.amount_outstanding_paise,
+    subtotal_paise: local.subtotal_paise,
+    total_rounding_adj_paise: local.total_rounding_adj_paise,
+    print_count: 0,
+    cashier: { full_name: "Cashier" },
+    shop: { name: "MAGILCHI STORES", address_line1: null, phone: null },
+    order_items: (local.items ?? []).map((it) => ({
+      product_name_snapshot: it.product_name,
+      quantity_grams: it.quantity_grams,
+      price_per_kg_paise_snapshot: it.price_per_kg_paise,
+      final_amount_paise: it.final_amount_paise,
+      rounding_adj_paise: it.rounding_adj_paise,
+    })),
+    payments: (local.payments ?? []).map((p) => ({
+      id: p.local_id,
+      method: p.method,
+      amount_paise: p.amount_paise,
+      reference: p.reference,
+    })),
+  };
+}
 
 interface OrderSummary {
   id: string;
@@ -77,46 +146,60 @@ export default function OrdersPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [search, setSearch] = useState("");
-  const [dateFilter, setDateFilter] = useState<"today" | "yesterday" | "week" | "month">("today");
+  const [dateFilter, setDateFilter] = useState<"today" | "yesterday" | "week" | "month" | "all">("today");
   const [page, setPage] = useState(0);
   const [reprinting, setReprinting] = useState(false);
   const [settleModal, setSettleModal] = useState(false);
   const [cancelModal, setCancelModal] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didMountSearchRef = useRef(false);
 
-  async function loadOrders(reset = true) {
-    if (reset) { setLoading(true); setPage(0); } else setLoadingMore(true);
+  const loadOrders = useCallback(async (reset = true, searchOverride?: string) => {
+    const activeSearch = (searchOverride !== undefined ? searchOverride : search).trim();
+    if (reset) {
+      setLoading(true);
+      setPage(0);
+      setFetchError(null);
+    } else {
+      setLoadingMore(true);
+    }
+
     try {
-      const now = new Date();
-      let startDate: Date;
       const pg = reset ? 0 : page + 1;
+      let startDate: Date | null = null;
+      let endDate: Date | null = null;
 
-      if (dateFilter === "today") {
-        startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      } else if (dateFilter === "yesterday") {
-        startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-      } else if (dateFilter === "week") {
-        startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      } else {
-        startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+      if (dateFilter !== "all") {
+        const period = dateFilter === "month" ? "30days" : dateFilter;
+        const bounds = getDateRangeBoundaries(period);
+        startDate = bounds.start;
+        endDate = bounds.end;
       }
 
       // 1. Always load local IndexedDB orders first (works 100% offline)
       let localRows: OrderSummary[] = [];
+      let allLocal: LocalOrderRecord[] = [];
       try {
         const { getDB } = await import("@/lib/offline/db");
         const db = getDB();
-        const allLocal = await db.orders.toArray();
+        allLocal = await db.orders.toArray();
         localRows = allLocal
-          .filter((o) => new Date(o.created_at) >= startDate)
           .filter((o) => {
-            if (!search) return true;
-            const q = search.toLowerCase();
+            if (!startDate || !endDate) return true;
+            const created = new Date(o.created_at);
+            if (isNaN(created.getTime())) return false;
+            return created >= startDate && created < endDate;
+          })
+          .filter((o) => {
+            if (!activeSearch) return true;
+            const q = activeSearch.toLowerCase();
             return (
-              o.bill_number.toLowerCase().includes(q) ||
+              (o.bill_number ?? "").toLowerCase().includes(q) ||
               (o.customer_name ?? "").toLowerCase().includes(q)
             );
           })
-          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
           .map((o) => ({
             id: o.server_id ?? o.local_id,
             bill_number: o.bill_number,
@@ -129,117 +212,236 @@ export default function OrdersPage() {
             customer_name_snapshot: o.customer_name,
             amount_outstanding_paise: o.amount_outstanding_paise,
           }));
-      } catch {}
+      } catch (dbErr) {
+        console.warn("IndexedDB orders read failed:", dbErr);
+      }
 
       if (reset) {
         setOrders(localRows);
       }
 
-      // 2. If online, fetch server orders and merge (keep unsynced local orders at top)
+      // 2. If online, fetch server orders, cache them locally, and merge
       if (typeof navigator !== "undefined" && navigator.onLine) {
         const supabase = createClient();
         let query = supabase
           .from("orders")
-          .select("id, bill_number, grand_total_paise, payment_method, payment_status, status, created_at, sync_status, customer_name_snapshot, amount_outstanding_paise")
-          .gte("created_at", startDate.toISOString())
+          .select(
+            "id, client_order_id, bill_number, shop_id, device_id, cashier_id, grand_total_paise, subtotal_paise, total_rounding_adj_paise, payment_method, payment_status, status, created_at, sync_status, sale_date_ist, customer_name_snapshot, customer_phone_snapshot, amount_paid_paise, amount_outstanding_paise, order_items(id, product_id, product_name_snapshot, category_id_snapshot, category_name_snapshot, quantity_grams, price_per_kg_paise_snapshot, price_version_snapshot, raw_amount_paise, rounding_adj_paise, final_amount_paise), payments(id, method, amount_paise, reference)"
+          )
           .order("created_at", { ascending: false })
           .range(pg * PAGE_SIZE, pg * PAGE_SIZE + PAGE_SIZE - 1);
 
-        if (search) {
-          query = query.or(`bill_number.ilike.%${search}%,customer_name_snapshot.ilike.%${search}%`);
+        if (startDate && endDate) {
+          query = query
+            .gte("created_at", startDate.toISOString())
+            .lt("created_at", endDate.toISOString());
         }
 
-        const { data } = await query;
-        const serverRows = (data ?? []) as OrderSummary[];
+        if (activeSearch) {
+          query = query.or(`bill_number.ilike.%${activeSearch}%,customer_name_snapshot.ilike.%${activeSearch}%`);
+        }
+
+        const { data, error: supaError } = await query;
+
+        if (supaError) {
+          console.error("Orders fetch error:", supaError);
+          setFetchError(`Server error: ${supaError.message}. Showing local orders.`);
+          setHasMore(false);
+          return;
+        }
+
+        const serverRows = (data ?? []) as unknown as ServerOrderRow[];
         setHasMore(serverRows.length === PAGE_SIZE);
+
+        // Cache fetched server orders into IndexedDB so they remain available offline
+        if (serverRows.length > 0) {
+          try {
+            const { getDB } = await import("@/lib/offline/db");
+            const db = getDB();
+            const existingByBill = new Map(allLocal.map((l) => [l.bill_number, l]));
+            const toCache: LocalOrderRecord[] = [];
+
+            for (const row of serverRows) {
+              const existing = existingByBill.get(row.bill_number);
+              // Never overwrite an unsynced local order
+              if (existing && existing.sync_status !== "synced") continue;
+
+              const createdIso = row.created_at || new Date().toISOString();
+              const paymentMethod =
+                row.payment_method === "cash" || row.payment_method === "upi" || row.payment_method === "credit"
+                  ? row.payment_method
+                  : null;
+              const paymentStatus =
+                row.payment_status === "partial" || row.payment_status === "pending"
+                  ? row.payment_status
+                  : "paid";
+
+              toCache.push({
+                local_id: existing?.local_id ?? row.client_order_id ?? row.id,
+                server_id: row.id,
+                client_order_id: row.client_order_id ?? existing?.client_order_id ?? row.id,
+                bill_number: row.bill_number,
+                shop_id: row.shop_id ?? existing?.shop_id ?? "",
+                device_id: row.device_id ?? existing?.device_id ?? null,
+                cashier_id: row.cashier_id ?? existing?.cashier_id ?? null,
+                customer_name: row.customer_name_snapshot ?? null,
+                customer_phone: row.customer_phone_snapshot ?? existing?.customer_phone ?? null,
+                payment_method: paymentMethod,
+                payment_status: paymentStatus,
+                subtotal_paise: row.subtotal_paise ?? row.grand_total_paise,
+                total_rounding_adj_paise: row.total_rounding_adj_paise ?? 0,
+                grand_total_paise: row.grand_total_paise,
+                amount_paid_paise: row.amount_paid_paise ?? (row.grand_total_paise - (row.amount_outstanding_paise ?? 0)),
+                amount_outstanding_paise: row.amount_outstanding_paise ?? 0,
+                sync_status: "synced",
+                sale_date_ist: row.sale_date_ist ?? getISTDateFromUTC(new Date(createdIso)),
+                created_at: createdIso,
+                items: (row.order_items ?? []).map((it, idx) => ({
+                  local_id: it.id ?? `${row.id}-item-${idx}`,
+                  product_id: it.product_id ?? "",
+                  product_name: it.product_name_snapshot,
+                  category_id: it.category_id_snapshot ?? "",
+                  category_name: it.category_name_snapshot ?? "",
+                  quantity_grams: it.quantity_grams,
+                  price_per_kg_paise: it.price_per_kg_paise_snapshot,
+                  price_version: it.price_version_snapshot ?? 1,
+                  raw_amount_paise: it.raw_amount_paise ?? it.final_amount_paise,
+                  rounding_adj_paise: it.rounding_adj_paise ?? 0,
+                  final_amount_paise: it.final_amount_paise,
+                })),
+                payments: (row.payments ?? []).map((p) => ({
+                  local_id: p.id,
+                  method: p.method === "upi" || p.method === "credit" ? p.method : "cash",
+                  amount_paise: p.amount_paise,
+                  reference: p.reference,
+                })),
+              });
+            }
+
+            if (toCache.length > 0) {
+              await db.orders.bulkPut(toCache);
+            }
+          } catch (cacheErr) {
+            console.warn("Failed to cache server orders locally:", cacheErr);
+          }
+        }
 
         if (reset) {
           const serverBills = new Set(serverRows.map((r) => r.bill_number));
           const unsyncedLocal = localRows.filter((l) => !serverBills.has(l.bill_number));
-          setOrders([...unsyncedLocal, ...serverRows]);
+          const merged = [...unsyncedLocal, ...serverRows].sort((a, b) =>
+            (b.created_at ?? "").localeCompare(a.created_at ?? "")
+          );
+          setOrders(merged);
         } else {
-          setOrders(prev => [...prev, ...serverRows]);
+          setOrders((prev) => {
+            const seen = new Set(prev.map((o) => o.bill_number));
+            const next = serverRows.filter((r) => !seen.has(r.bill_number));
+            return [...prev, ...next];
+          });
           setPage(pg);
         }
       } else {
         setHasMore(false);
       }
-    } catch {
-      // Keep whatever local rows were loaded
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load orders";
+      console.error("Orders load error:", err);
+      setFetchError(`${msg}. Showing any locally saved orders.`);
     } finally {
       setLoading(false);
       setLoadingMore(false);
     }
-  }
+  }, [dateFilter, page, search]);
 
   async function loadOrderDetail(orderId: string) {
+    let localMatch: LocalOrderRecord | null = null;
     try {
-      // Check local IndexedDB first (for offline / unsynced orders)
-      try {
-        const { getDB } = await import("@/lib/offline/db");
-        const db = getDB();
-        const local = await db.orders.get(orderId) ||
-          (await db.orders.where("server_id").equals(orderId).first());
-        if (local && (typeof navigator === "undefined" || !navigator.onLine || !local.server_id)) {
-          setSelectedOrder({
-            id: local.server_id ?? local.local_id,
-            bill_number: local.bill_number,
-            grand_total_paise: local.grand_total_paise,
-            payment_method: local.payment_method,
-            payment_status: local.payment_status,
-            status: "completed",
-            created_at: local.created_at,
-            sync_status: local.sync_status,
-            customer_name_snapshot: local.customer_name,
-            amount_outstanding_paise: local.amount_outstanding_paise,
-            subtotal_paise: local.subtotal_paise,
-            total_rounding_adj_paise: local.total_rounding_adj_paise,
-            print_count: 0,
-            cashier: { full_name: "Cashier" },
-            shop: { name: "Magilchi Nut", address_line1: null, phone: null },
-            order_items: local.items.map((it) => ({
-              product_name_snapshot: it.product_name,
-              quantity_grams: it.quantity_grams,
-              price_per_kg_paise_snapshot: it.price_per_kg_paise,
-              final_amount_paise: it.final_amount_paise,
-              rounding_adj_paise: it.rounding_adj_paise,
-            })),
-            payments: local.payments.map((p) => ({
-              id: p.local_id,
-              method: p.method,
-              amount_paise: p.amount_paise,
-              reference: p.reference,
-            })),
-          });
-          return;
-        }
-      } catch {}
+      const { getDB } = await import("@/lib/offline/db");
+      const db = getDB();
+      localMatch = (await db.orders.get(orderId)) ?? null;
+      if (!localMatch) {
+        // server_id is not an indexed Dexie field — scan in memory safely
+        const all = await db.orders.toArray();
+        localMatch =
+          all.find((o) => o.local_id === orderId || o.server_id === orderId || o.client_order_id === orderId) ?? null;
+      }
 
+      if (localMatch && (typeof navigator === "undefined" || !navigator.onLine || !localMatch.server_id)) {
+        setSelectedOrder(localToOrderDetail(localMatch));
+        return;
+      }
+    } catch (dbErr) {
+      console.warn("IndexedDB order detail read failed:", dbErr);
+    }
+
+    try {
       const supabase = createClient();
-      const { data } = await supabase
+      const targetId = localMatch?.server_id ?? orderId;
+      const { data, error: supaError } = await supabase
         .from("orders")
         .select(`
           *,
           order_items(product_name_snapshot, quantity_grams, price_per_kg_paise_snapshot, final_amount_paise, rounding_adj_paise),
           payments(id, method, amount_paise, reference)
         `)
-        .eq("id", orderId)
+        .eq("id", targetId)
         .single();
+
+      if (supaError || !data) {
+        if (localMatch) {
+          setSelectedOrder(localToOrderDetail(localMatch));
+          return;
+        }
+        if (supaError) {
+          showError("Could not load order details: " + supaError.message);
+        }
+        setSelectedOrder(null);
+        return;
+      }
+
       setSelectedOrder(data as unknown as OrderDetail);
     } catch {
-      setSelectedOrder(null);
+      if (localMatch) {
+        setSelectedOrder(localToOrderDetail(localMatch));
+      } else {
+        setSelectedOrder(null);
+      }
     }
   }
 
-  useEffect(() => { loadOrders(true); }, [dateFilter]);
+  useEffect(() => {
+    loadOrders(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFilter]);
+
+  // Debounced search refresh (skip initial mount)
+  useEffect(() => {
+    if (!didMountSearchRef.current) {
+      didMountSearchRef.current = true;
+      return;
+    }
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = setTimeout(() => {
+      loadOrders(true, search);
+    }, 300);
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
 
   async function handleReprint() {
     if (!selectedOrder) return;
     setReprinting(true);
     try {
       const primaryPayment = selectedOrder.payments?.[0];
+      const shopName =
+        (typeof localStorage !== "undefined" && localStorage.getItem("shop_name")) || "MAGILCHI STORES";
+      const footer =
+        (typeof localStorage !== "undefined" && localStorage.getItem("receipt_footer")) || "Thank You! Visit Again";
       const receiptData = generateReceipt({
-        shopName: "NutShop",
+        shopName,
         shopAddress: "",
         shopPhone: "",
         billNumber: selectedOrder.bill_number,
@@ -257,17 +459,21 @@ export default function OrdersPage() {
         grandTotalPaise: selectedOrder.grand_total_paise,
         paymentMethod: (primaryPayment?.method ?? "cash") as "cash" | "upi" | "credit",
         amountReceivedPaise: primaryPayment?.amount_paise,
-        footer: "Thank you for your purchase!",
+        footer,
         isDuplicate: true,
         paperWidth: "58mm",
       });
       const transport = getPrinterTransport();
       await transport.print(receiptData);
 
-      // Increment print_count
-      const supabase = createClient();
-      await (supabase.from("orders") as any).update({ print_count: (selectedOrder.print_count ?? 0) + 1 }).eq("id", selectedOrder.id);
-      await loadOrderDetail(selectedOrder.id);
+      // Increment print_count when online & synced
+      if (typeof navigator !== "undefined" && navigator.onLine && selectedOrder.sync_status === "synced") {
+        try {
+          const supabase = createClient();
+          await (supabase.from("orders") as any).update({ print_count: (selectedOrder.print_count ?? 0) + 1 }).eq("id", selectedOrder.id);
+          await loadOrderDetail(selectedOrder.id);
+        } catch {}
+      }
       success("Receipt reprinted");
     } catch (e: any) {
       showError("Reprint failed: " + e.message);
@@ -338,22 +544,36 @@ export default function OrdersPage() {
   }
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="flex flex-col md:flex-row h-full overflow-hidden">
       {/* Left: Order list */}
-      <div className="w-80 xl:w-96 shrink-0 flex flex-col h-full border-r border-border">
+      <div
+        className={`${
+          selectedOrder ? "hidden md:flex" : "flex"
+        } w-full md:w-80 xl:w-96 shrink-0 flex-col h-full border-r border-border`}
+      >
         <div className="p-3 border-b border-border space-y-2">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
-            <Input
-              placeholder="Search bills..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter") loadOrders(true); }}
-              className="pl-8 h-8 text-sm"
-            />
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
+              <Input
+                placeholder="Search bills..."
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") loadOrders(true); }}
+                className="pl-8 h-8 text-sm"
+              />
+            </div>
+            <button
+              onClick={() => loadOrders(true)}
+              disabled={loading}
+              title="Refresh orders"
+              className="h-8 w-8 shrink-0 flex items-center justify-center rounded border border-border bg-bg-secondary text-text-secondary hover:border-olive hover:text-olive transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            </button>
           </div>
           <div className="flex gap-1 flex-wrap">
-            {(["today", "yesterday", "week", "month"] as const).map(f => (
+            {(["today", "yesterday", "week", "month", "all"] as const).map(f => (
               <button
                 key={f}
                 onClick={() => setDateFilter(f)}
@@ -361,17 +581,33 @@ export default function OrdersPage() {
                   dateFilter === f ? "bg-olive text-white border-olive" : "bg-bg-secondary text-text-secondary border-border hover:border-olive"
                 }`}
               >
-                {f === "today" ? "Today" : f === "yesterday" ? "Yesterday" : f === "week" ? "7 Days" : "30 Days"}
+                {f === "today" ? "Today" : f === "yesterday" ? "Yesterday" : f === "week" ? "7 Days" : f === "month" ? "30 Days" : "All"}
               </button>
             ))}
           </div>
+          {fetchError && (
+            <div className="flex items-start gap-1.5 p-2 rounded border border-status-warning/40 bg-status-warning/10 text-xs text-status-warning">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              <span>{fetchError}</span>
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-border">
           {loading ? (
             <div className="p-4 text-sm text-text-muted text-center flex items-center justify-center gap-2"><Spinner /> Loading...</div>
           ) : orders.length === 0 ? (
-            <div className="p-4 text-sm text-text-muted text-center">No orders found</div>
+            <div className="p-4 text-sm text-text-muted text-center space-y-2">
+              <p>No orders found</p>
+              {dateFilter !== "all" && (
+                <button
+                  onClick={() => setDateFilter("all")}
+                  className="text-xs text-olive underline hover:text-brand"
+                >
+                  Show all orders
+                </button>
+              )}
+            </div>
           ) : (
             <>
               {orders.map(order => (
@@ -420,16 +656,25 @@ export default function OrdersPage() {
       </div>
 
       {/* Right: Order detail */}
-      <div className="flex-1 overflow-y-auto">
+      <div className={`${selectedOrder ? "flex-1" : "hidden md:block md:flex-1"} overflow-y-auto`}>
         {selectedOrder ? (
           <div className="p-4 max-w-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-base font-bold text-text-primary">Bill #{selectedOrder.bill_number}</h2>
-                <p className="text-xs text-text-secondary">{formatISTDateTime(new Date(selectedOrder.created_at))}</p>
-                {selectedOrder.print_count > 0 && (
-                  <p className="text-xs text-text-muted">Printed {selectedOrder.print_count}× previously</p>
-                )}
+            <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setSelectedOrder(null)}
+                  className="md:hidden p-1.5 -ml-1.5 hover:bg-bg-secondary rounded text-text-secondary"
+                  aria-label="Back to orders"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                <div>
+                  <h2 className="text-base font-bold text-text-primary">Bill #{selectedOrder.bill_number}</h2>
+                  <p className="text-xs text-text-secondary">{formatISTDateTime(new Date(selectedOrder.created_at))}</p>
+                  {selectedOrder.print_count > 0 && (
+                    <p className="text-xs text-text-muted">Printed {selectedOrder.print_count}× previously</p>
+                  )}
+                </div>
               </div>
               <div className="flex gap-2">
                 {selectedOrder.status !== "cancelled" && selectedOrder.amount_outstanding_paise > 0 && (

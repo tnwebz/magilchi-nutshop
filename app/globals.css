@@ -3,25 +3,26 @@
 
 @layer base {
   :root {
-    --background: 210 40% 98%;
-    --foreground: 240 10% 4%;
+    --background: 100 20% 97%;
+    --foreground: 164 33% 13%;
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 4%;
+    --card-foreground: 164 33% 13%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 4%;
-    --primary: 222 47% 11%;
+    --popover-foreground: 164 33% 13%;
+    --primary: 168 100% 26%;
+    --primary-hover: 168 100% 21%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 210 40% 96%;
-    --secondary-foreground: 222 47% 11%;
-    --muted: 210 40% 96%;
-    --muted-foreground: 215 16% 47%;
-    --accent: 161 94% 30%;
-    --accent-foreground: 0 0% 100%;
+    --secondary: 170 85% 15%;
+    --secondary-foreground: 0 0% 100%;
+    --muted: 148 42% 93%;
+    --muted-foreground: 155 9% 41%;
+    --accent: 53 81% 72%;
+    --accent-foreground: 164 33% 13%;
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
-    --border: 214 32% 91%;
-    --input: 214 32% 91%;
-    --ring: 161 94% 30%;
+    --border: 138 18% 88%;
+    --input: 138 18% 88%;
+    --ring: 168 100% 26%;
     --radius: 12px;
 
     /* Minimalistic elevation tokens (no lighting/glow effects) */
@@ -34,7 +35,7 @@
 
   *, *::before, *::after {
     box-sizing: border-box;
-    border-color: #E2E8F0;
+    border-color: #DCE6DF;
   }
 
   body {
@@ -70,7 +71,7 @@
   .clay-card {
     background: #FFFFFF;
     box-shadow: var(--clay-shadow);
-    border: 1px solid #E2E8F0;
+    border: 1px solid #DCE6DF;
     border-radius: 14px;
     transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
       box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -80,7 +81,7 @@
   .clay-card-hover:hover {
     transform: translateY(-2px);
     box-shadow: var(--clay-shadow-hover);
-    border-color: #CBD5E1;
+    border-color: #c3d4c8;
   }
 
   .clay-card-hover:active {
@@ -89,13 +90,13 @@
   }
 
   .clay-surface {
-    background: #F8FAFC;
-    border: 1px solid #E2E8F0;
+    background: #E7F4ED;
+    border: 1px solid #DCE6DF;
   }
 
   .clay-inset {
-    background: #F1F5F9;
-    border: 1px solid #E2E8F0;
+    background: #E7F4ED;
+    border: 1px solid #DCE6DF;
     box-shadow: var(--clay-shadow-inset);
   }
 
@@ -107,7 +108,7 @@
 
   .clay-btn:hover:not(:disabled) {
     transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+    box-shadow: 0 4px 12px rgba(6, 72, 61, 0.12);
   }
 
   .clay-btn:active:not(:disabled) {
@@ -115,7 +116,7 @@
   }
 
   .clay-sidebar {
-    background: #0F172A;
+    background: #06483D;
     box-shadow: var(--clay-shadow-dark);
   }
 

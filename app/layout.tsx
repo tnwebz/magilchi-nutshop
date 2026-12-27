@@ -3,18 +3,22 @@ import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast-provider";
 
 export const metadata: Metadata = {
-  title: "NutShop POS",
-  description: "Retail POS and inventory management for nuts, dry fruits and spices",
+  title: "MAGILCHI STORES POS",
+  description: "Retail POS and inventory management for MAGILCHI STORES",
   manifest: "/manifest.json",
+  icons: {
+    icon: "/icons/logo.png",
+    apple: "/icons/logo.png",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "NutShop POS",
+    title: "MAGILCHI STORES",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#302219",
+  themeColor: "#06483D",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,

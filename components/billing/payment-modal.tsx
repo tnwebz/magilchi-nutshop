@@ -52,7 +52,7 @@ export function PaymentModal({ cartItems, onComplete, onClose }: PaymentModalPro
     try {
       const db = getDB();
       const today = getTodayIST();
-      const billNumber = await generateBillNumber("POS01", today);
+      const billNumber = await generateBillNumber("M", today);
       const clientOrderId = generateUUID();
       const now = new Date().toISOString();
 
@@ -104,6 +104,17 @@ export function PaymentModal({ cartItems, onComplete, onClose }: PaymentModalPro
       // Save to IndexedDB first
       await db.orders.put(orderRecord);
 
+      // Update local cached stock levels for low-stock alerts
+      try {
+        for (const item of cartItems) {
+          const cachedProd = await db.products.get(item.product_id);
+          if (cachedProd && cachedProd.current_stock_grams > 0) {
+            const nextStock = Math.max(0, cachedProd.current_stock_grams - item.quantity_grams);
+            await db.products.update(item.product_id, { current_stock_grams: nextStock });
+          }
+        }
+      } catch {}
+
       // Queue sync and immediately push to server if online
       await enqueueSync(clientOrderId, "create_order", {
         client_order_id: clientOrderId,
@@ -147,7 +158,7 @@ export function PaymentModal({ cartItems, onComplete, onClose }: PaymentModalPro
             "58mm";
           const shopName =
             (typeof localStorage !== "undefined" && localStorage.getItem("shop_name")) ||
-            "Magilchi Nut";
+            "MAGILCHI STORES";
           const footer =
             (typeof localStorage !== "undefined" && localStorage.getItem("receipt_footer")) ||
             "Thank You! Visit Again";

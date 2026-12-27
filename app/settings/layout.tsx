@@ -1,4 +1,10 @@
 import { AppShell } from "@/components/layout/app-shell";
-export default function Layout({ children }: { children: React.ReactNode }) {
-  return <AppShell title="Settings">{children}</AppShell>;
+import { AdminGuard } from "@/components/auth/admin-guard";
+
+export default function SettingsLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <AppShell title="Settings">
+      <AdminGuard>{children}</AdminGuard>
+    </AppShell>
+  );
 }

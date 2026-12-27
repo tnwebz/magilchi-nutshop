@@ -112,9 +112,9 @@ export default function DashboardPage() {
       const avgBillPaise = totalBills > 0 ? Math.round(grossSalesPaise / totalBills) : 0;
 
       const lowStockProducts = products
-        .filter((p) => p.current_stock_grams > 0 && p.current_stock_grams < p.min_stock_alert_grams)
+        .filter((p) => p.min_stock_alert_grams > 0 && p.current_stock_grams > 0 && p.current_stock_grams <= p.min_stock_alert_grams)
         .map((p) => ({ name: p.name, stock_grams: p.current_stock_grams, min_grams: p.min_stock_alert_grams }))
-        .slice(0, 5);
+        .slice(0, 10);
 
       const unpricedProducts = products.filter((p) => !p.selling_price_per_kg_paise).length;
 

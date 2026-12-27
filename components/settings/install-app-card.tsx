@@ -151,30 +151,42 @@ export function InstallAppCard() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "Magilchi-Nut-POS.url";
+    a.download = "MAGILCHI-STORES-POS.url";
     a.click();
     URL.revokeObjectURL(url);
-    success("Downloaded Magilchi-Nut-POS.url desktop launcher!");
+    success("Downloaded MAGILCHI-STORES-POS.url desktop launcher!");
+  }
+
+  function handleDownloadAdminLauncher() {
+    const adminUrl = `${window.location.origin}/admin`;
+    const content = `[InternetShortcut]\r\nURL=${adminUrl}\r\nIconIndex=0\r\n`;
+    const blob = new Blob([content], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "MAGILCHI-STORES-Admin.url";
+    a.click();
+    URL.revokeObjectURL(url);
+    success("Downloaded MAGILCHI-STORES-Admin.url separate Admin app shortcut!");
   }
 
   return (
     <div className="space-y-4">
       {/* Hero Card */}
-      <div className="rounded-2xl bg-[#0F172A] text-white p-5 sm:p-6 border border-slate-800 shadow-sm space-y-4">
+      <div className="rounded-2xl bg-[#06483D] text-white p-5 sm:p-6 border border-[#095c4e] shadow-sm space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[11px] font-semibold">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-[#F2E47F] text-[11px] font-semibold">
               <WifiOff className="h-3 w-3" />
               Offline-First • Android &amp; Desktop
             </div>
-            <h2 className="text-lg font-bold tracking-tight">Download Magilchi Nut POS App</h2>
-            <p className="text-xs text-slate-300 max-w-lg">
-              Install as a lightweight standalone app on your Android phone, tablet, or Windows/Mac computer.
-              All billing, cart, and products work locally in IndexedDB with zero internet and auto-sync automatically when reconnected.
+            <h2 className="text-lg font-bold tracking-tight">Download MAGILCHI STORES Apps</h2>
+            <p className="text-xs text-white/80 max-w-lg">
+              Install the lightweight standalone POS app (Billing &amp; Order History — no login needed) or download the separate Admin Access shortcut for Dashboard, Analytics, Products, Inventory &amp; Settings.
             </p>
           </div>
           {isInstalled && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-[#F2E47F]/40 text-[#F2E47F] text-xs font-semibold">
               <CheckCircle2 className="h-3.5 w-3.5" />
               Installed
             </span>
@@ -187,10 +199,10 @@ export function InstallAppCard() {
             size="default"
             variant="primary"
             onClick={handleInstallClick}
-            className="bg-emerald-600 hover:bg-emerald-500 text-white"
+            className="bg-[#00866B] hover:bg-[#006D57] text-white"
           >
             <Download className="h-4 w-4" />
-            {isInstalled ? "Already Installed" : deferredPrompt ? "Install App Now" : "Install App (Guide)"}
+            {isInstalled ? "POS App Installed" : deferredPrompt ? "Install POS App" : "Install POS App (Guide)"}
           </Button>
           <Button
             size="default"
@@ -206,10 +218,19 @@ export function InstallAppCard() {
             size="default"
             variant="outline"
             onClick={handleDownloadDesktopLauncher}
-            className="bg-white/5 hover:bg-white/15 text-slate-200 border-white/15"
+            className="bg-white/5 hover:bg-white/15 text-white border-white/15"
           >
             <ExternalLink className="h-4 w-4" />
-            Download Desktop Shortcut
+            POS Shortcut
+          </Button>
+          <Button
+            size="default"
+            variant="outline"
+            onClick={handleDownloadAdminLauncher}
+            className="bg-[#F2E47F] hover:bg-[#e6d668] text-[#172D27] border-transparent font-semibold"
+          >
+            <ExternalLink className="h-4 w-4" />
+            Download Admin App Shortcut
           </Button>
         </div>
 

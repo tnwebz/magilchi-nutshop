@@ -169,11 +169,12 @@ export function generateUUID(): string {
   });
 }
 
-// Generate a bill number: PREFIX-YYYYMMDD-NNN
-export async function generateBillNumber(prefix: string = "POS01", dateIST: string): Promise<string> {
+// Generate a short, clean bill number: M-001, M-002, ...
+export async function generateBillNumber(prefix: string = "M", _dateIST?: string): Promise<string> {
   const db = getDB();
   const config = await db.deviceConfig.get("config");
-  const counter = (config?.local_counter ?? 0) + 1;
+  const existingCount = !config ? await db.orders.count() : 0;
+  const counter = (config?.local_counter ?? existingCount) + 1;
 
   if (config) {
     await db.deviceConfig.update("config", { local_counter: counter });
@@ -193,6 +194,5 @@ export async function generateBillNumber(prefix: string = "POS01", dateIST: stri
     });
   }
 
-  const datePart = dateIST.replace(/-/g, "");
-  return `${prefix}-${datePart}-${String(counter).padStart(3, "0")}`;
+  return `${prefix}-${String(counter).padStart(3, "0")}`;
 }

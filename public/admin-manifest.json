@@ -1,0 +1,26 @@
+{
+  "name": "MAGILCHI STORES Admin",
+  "short_name": "MAGILCHI Admin",
+  "description": "Store Administration for MAGILCHI STORES (Dashboard, Analytics, Products, Inventory & Settings)",
+  "start_url": "/admin",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#06483D",
+  "background_color": "#F6F8F5",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

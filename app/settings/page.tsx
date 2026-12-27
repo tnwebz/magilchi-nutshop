@@ -6,8 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
-import { Save, Bluetooth, RefreshCw, Printer, Download, Upload, ShieldAlert } from "lucide-react";
+import Link from "next/link";
+import { Save, Bluetooth, RefreshCw, Printer, Download, Upload, ShieldAlert, Database, ShieldCheck, ArrowRight } from "lucide-react";
 import { InstallAppCard } from "@/components/settings/install-app-card";
+import { updateAdminPassword } from "@/lib/auth/admin-gate";
 
 function BackupTab() {
   const [password, setPassword] = useState("");
@@ -182,6 +184,24 @@ export default function SettingsPage() {
   const [pendingOrders, setPendingOrders] = useState("0");
   const [failedOps, setFailedOps] = useState("0");
   const [syncing, setSyncing] = useState(false);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [savingAdminPw, setSavingAdminPw] = useState(false);
+  const [adminPwSaved, setAdminPwSaved] = useState(false);
+
+  async function saveAdminPassword() {
+    if (adminPassword.trim().length < 4) return;
+    setSavingAdminPw(true);
+    try {
+      await updateAdminPassword(adminPassword);
+      setAdminPassword("");
+      setAdminPwSaved(true);
+      setTimeout(() => setAdminPwSaved(false), 2500);
+    } catch {
+      // Handled silently or user retries
+    } finally {
+      setSavingAdminPw(false);
+    }
+  }
 
   async function loadSettings() {
     try {
@@ -302,6 +322,29 @@ export default function SettingsPage() {
     <div className="p-4 max-w-4xl space-y-4">
       <h1 className="text-lg font-bold text-text-primary">Settings</h1>
 
+      {/* Data Management Banner */}
+      <div className="bg-white border border-border rounded-2xl p-4 sm:p-5 shadow-card flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <Database className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-text-primary">Data Management</h2>
+            <p className="text-xs text-text-secondary mt-0.5">
+              Monitor database storage, preserve business records, export historical data and access previous archives.
+            </p>
+          </div>
+        </div>
+        <Link
+          href="/settings/data-management"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#06483D] hover:bg-[#095c4e] text-white text-xs font-semibold transition-colors shrink-0"
+        >
+          <ShieldCheck className="h-4 w-4 text-[#F2E47F]" />
+          Open Data Management
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+
       <Tabs defaultValue="shop">
         <TabsList className="flex flex-wrap h-auto gap-1 w-full">
           <TabsTrigger value="shop">Shop Profile</TabsTrigger>
@@ -382,6 +425,32 @@ export default function SettingsPage() {
                   </Button>
                 </div>
                 <p className="text-xs text-text-muted mt-1">Required to access the analytics dashboard.</p>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-text-secondary block mb-1.5">Change Admin Access Password</label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="password"
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    className="max-w-44"
+                    placeholder="New password (min 4)"
+                    autoComplete="new-password"
+                  />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={saveAdminPassword}
+                    loading={savingAdminPw}
+                    disabled={adminPassword.trim().length < 4}
+                  >
+                    <Save className="h-4 w-4 mr-1" />
+                    {adminPwSaved ? "Saved!" : "Save Password"}
+                  </Button>
+                </div>
+                <p className="text-xs text-text-muted mt-1">
+                  Protects Admin Access (Dashboard, Analytics, Products, Inventory &amp; Settings). Default: 1234.
+                </p>
               </div>
               <div className="p-3 bg-bg-secondary rounded-md text-xs text-text-secondary">
                 <p className="font-medium text-text-primary mb-1">Tax Configuration</p>

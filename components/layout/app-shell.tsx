@@ -215,16 +215,16 @@ export function AppShell({ children, title }: AppShellProps) {
           onSyncNow={() => runSyncNow(true)}
           syncing={syncing}
         />
-        {authChecked && online && !cashierName && (
-          <div className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center justify-between text-sm">
-            <span className="text-red-800 font-medium">
-              You are not signed in on this browser. Products, orders, and sales are hidden until you sign in.
+        {authChecked && online && !cashierName && title !== "Billing" && title !== "Orders" && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between text-sm">
+            <span className="text-amber-900 font-medium">
+              Sign in with your Supabase Admin account to sync or manage store data.
             </span>
             <a
               href="/login"
-              className="ml-4 shrink-0 px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700"
+              className="ml-4 shrink-0 px-3 py-1 rounded-lg bg-[#00866B] text-white text-xs font-semibold hover:bg-[#006D57]"
             >
-              Sign In
+              Admin Sign In
             </a>
           </div>
         )}

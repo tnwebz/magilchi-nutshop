@@ -10,67 +10,67 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Crisp Emerald modern light palette
+        // MAGILCHI STORES Official Brand Palette
         bg: {
-          main: "#F8FAFC",
-          secondary: "#F1F5F9",
+          main: "#F6F8F5",
+          secondary: "#E7F4ED",
           card: "#FFFFFF",
         },
         brand: {
-          brown: "#0F172A",
-          "brown-light": "#1E293B",
+          brown: "#06483D", // Deep Forest Green (sidebar & headers)
+          "brown-light": "#095c4e",
         },
         olive: {
-          DEFAULT: "#059669",
-          light: "#10B981",
-          dark: "#047857",
+          DEFAULT: "#00866B", // Brand Emerald Green (primary CTAs)
+          light: "#00a382",
+          dark: "#006D57",
         },
         accent: {
-          DEFAULT: "#059669",
-          light: "#10B981",
+          DEFAULT: "#F2E47F", // Golden Yellow (highlights & active nav)
+          light: "#f6ec9e",
         },
         text: {
-          primary: "#09090B",
-          secondary: "#475569",
-          muted: "#94A3B8",
+          primary: "#172D27",
+          secondary: "#60736B",
+          muted: "#7c9188",
         },
         border: {
-          DEFAULT: "#E2E8F0",
-          dark: "#CBD5E1",
+          DEFAULT: "#DCE6DF",
+          dark: "#c3d4c8",
         },
         status: {
-          success: "#059669",
-          warning: "#D97706",
+          success: "#00866B",
+          warning: "#B7791F",
           error: "#DC2626",
-          "success-bg": "#ECFDF5",
-          "warning-bg": "#FFFBEB",
+          "success-bg": "#E7F4ED",
+          "warning-bg": "#FEF7E6",
           "error-bg": "#FEF2F2",
         },
         // shadcn compatible
-        background: "#F8FAFC",
-        foreground: "#09090B",
+        background: "#F6F8F5",
+        foreground: "#172D27",
         card: {
           DEFAULT: "#FFFFFF",
-          foreground: "#09090B",
+          foreground: "#172D27",
         },
         primary: {
-          DEFAULT: "#0F172A",
+          DEFAULT: "#00866B",
           foreground: "#FFFFFF",
         },
         secondary: {
-          DEFAULT: "#F1F5F9",
-          foreground: "#0F172A",
+          DEFAULT: "#06483D",
+          foreground: "#FFFFFF",
         },
         muted: {
-          DEFAULT: "#F1F5F9",
-          foreground: "#475569",
+          DEFAULT: "#E7F4ED",
+          foreground: "#60736B",
         },
         destructive: {
           DEFAULT: "#DC2626",
           foreground: "#FFFFFF",
         },
-        ring: "#059669",
-        input: "#E2E8F0",
+        ring: "#00866B",
+        input: "#DCE6DF",
       },
       fontFamily: {
         sans: ["Inter", "system-ui", "sans-serif"],

@@ -1,23 +1,23 @@
 {
-  "name": "Magilchi Nut POS",
-  "short_name": "Magilchi POS",
-  "description": "Offline-first retail POS and inventory management for Magilchi Nut (Android & Desktop)",
+  "name": "MAGILCHI STORES POS",
+  "short_name": "MAGILCHI POS",
+  "description": "Offline-first Point of Sale for MAGILCHI STORES",
   "start_url": "/billing",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#0F172A",
-  "background_color": "#F8FAFC",
+  "theme_color": "#06483D",
+  "background_color": "#F6F8F5",
   "categories": ["business", "finance", "productivity"],
   "icons": [
     {
-      "src": "/icons/icon-192.png",
+      "src": "/icons/logo.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/icons/icon-512.png",
+      "src": "/icons/logo.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
@@ -27,22 +27,12 @@
     {
       "name": "New Bill",
       "url": "/billing",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [{ "src": "/icons/logo.png", "sizes": "192x192" }]
     },
     {
-      "name": "Products",
-      "url": "/products",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
-    },
-    {
-      "name": "Inventory",
-      "url": "/inventory",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
-    },
-    {
-      "name": "Analytics",
-      "url": "/analytics",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "name": "Order History",
+      "url": "/orders",
+      "icons": [{ "src": "/icons/logo.png", "sizes": "192x192" }]
     }
   ]
 }

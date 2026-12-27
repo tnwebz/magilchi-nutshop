@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatPaise, formatWeight } from "@/lib/pricing/calculations";
-import { getTodayIST } from "@/lib/timezone/ist";
+import { getTodayIST, getISTDayStart, getISTDayEnd } from "@/lib/timezone/ist";
 import { useToast } from "@/components/ui/toast-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,6 +49,149 @@ function categoryCode(index: number) {
   return String.fromCharCode(65 + (index % 26));
 }
 
+async function resolveShopId(supabase: ReturnType<typeof createClient>): Promise<string | null> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await (supabase.from("profiles") as any)
+        .select("shop_id")
+        .eq("id", user.id)
+        .single();
+      if (profile?.shop_id) return profile.shop_id;
+    }
+    const { data: shop } = await (supabase.from("shops") as any).select("id").limit(1).single();
+    return shop?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+interface FifoBatchItem {
+  qtyGrams: number;
+  costPerKgPaise: number;
+}
+
+function formatKgNum(grams: number): string {
+  return Number((grams / 1000).toFixed(3)).toString();
+}
+
+function formatBatchBreakdown(parts: Array<{ qtyGrams: number; costPerKgPaise: number }>): string {
+  if (!parts.length) return "";
+  return parts
+    .filter(p => p.qtyGrams > 0)
+    .map(p => `${formatKgNum(p.qtyGrams)} × ₹${Number((p.costPerKgPaise / 100).toFixed(2))}`)
+    .join(" + ");
+}
+
+function calculateFifoSummary(params: {
+  openingGrams: number;
+  openingBatches: FifoBatchItem[];
+  todayPurchases: FifoBatchItem[];
+  wastageGrams: number;
+  closingActualGrams: number | null;
+  fallbackCostPerKgPaise: number;
+}) {
+  const { openingGrams, openingBatches, todayPurchases, wastageGrams, closingActualGrams, fallbackCostPerKgPaise } = params;
+
+  // Build opening batch queue
+  const queue: FifoBatchItem[] = openingBatches
+    .filter(b => b.qtyGrams > 0)
+    .map(b => ({ ...b }));
+
+  const batchOpeningSum = queue.reduce((s, b) => s + b.qtyGrams, 0);
+  if (openingGrams > 0) {
+    if (queue.length === 0) {
+      queue.push({ qtyGrams: openingGrams, costPerKgPaise: fallbackCostPerKgPaise });
+    } else if (Math.abs(batchOpeningSum - openingGrams) > 1) {
+      // Adjust queue to match manual opening qty while preserving batch rates
+      if (openingGrams > batchOpeningSum) {
+        queue.push({
+          qtyGrams: openingGrams - batchOpeningSum,
+          costPerKgPaise: queue[queue.length - 1]?.costPerKgPaise || fallbackCostPerKgPaise,
+        });
+      } else {
+        // Trim excess from newest batch so oldest FIFO prices stay intact
+        let excess = batchOpeningSum - openingGrams;
+        for (let i = queue.length - 1; i >= 0 && excess > 0; i--) {
+          const cut = Math.min(queue[i].qtyGrams, excess);
+          queue[i].qtyGrams -= cut;
+          excess -= cut;
+        }
+      }
+    }
+  } else {
+    queue.length = 0;
+  }
+
+  const openingValuePaise = queue.reduce((s, b) => s + Math.round((b.qtyGrams / 1000) * b.costPerKgPaise), 0);
+  const openingAvgCostPerKgPaise = openingGrams > 0 ? Math.round((openingValuePaise * 1000) / openingGrams) : fallbackCostPerKgPaise;
+
+  // Append today's purchases chronologically
+  for (const p of todayPurchases) {
+    if (p.qtyGrams > 0) queue.push({ ...p });
+  }
+
+  // Helper to consume qtyGrams from oldest batches first
+  const consume = (targetGrams: number) => {
+    let rem = Math.max(0, targetGrams);
+    let costPaise = 0;
+    const parts: Array<{ qtyGrams: number; costPerKgPaise: number }> = [];
+    for (const b of queue) {
+      if (rem <= 0) break;
+      if (b.qtyGrams <= 0) continue;
+      const take = Math.min(b.qtyGrams, rem);
+      b.qtyGrams -= take;
+      rem -= take;
+      costPaise += Math.round((take / 1000) * b.costPerKgPaise);
+      const prev = parts[parts.length - 1];
+      if (prev && prev.costPerKgPaise === b.costPerKgPaise) {
+        prev.qtyGrams += take;
+      } else {
+        parts.push({ qtyGrams: take, costPerKgPaise: b.costPerKgPaise });
+      }
+    }
+    return { costPaise, parts };
+  };
+
+  // 1. Consume wastage first
+  if (wastageGrams > 0) {
+    consume(wastageGrams);
+  }
+
+  const purchasedGrams = todayPurchases.reduce((s, p) => s + p.qtyGrams, 0);
+  const usedGrams =
+    closingActualGrams !== null
+      ? Math.max(0, openingGrams + purchasedGrams - wastageGrams - closingActualGrams)
+      : null;
+
+  // 2. Consume used quantity next
+  let usedCostPaise = 0;
+  let usedBreakdown = "";
+  if (usedGrams !== null && usedGrams > 0) {
+    const res = consume(usedGrams);
+    usedCostPaise = res.costPaise;
+    usedBreakdown = formatBatchBreakdown(res.parts);
+  }
+
+  // 3. Remaining batches value closing stock
+  const remainingParts = queue.filter(b => b.qtyGrams > 0);
+  const stockValuePaise = remainingParts.reduce(
+    (s, b) => s + Math.round((b.qtyGrams / 1000) * b.costPerKgPaise),
+    0
+  );
+  const closingBreakdown = formatBatchBreakdown(remainingParts);
+
+  return {
+    openingAvgCostPerKgPaise,
+    purchasedGrams,
+    usedGrams,
+    usedCostPaise,
+    usedBreakdown,
+    stockValuePaise,
+    closingBreakdown,
+  };
+}
+
 export default function InventoryPage() {
   const { success, error: showError } = useToast();
   const [activeTab, setActiveTab] = useState<TabKey>("register");
@@ -56,6 +199,11 @@ export default function InventoryPage() {
   const [products, setProducts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [movements, setMovements] = useState<any[]>([]);
+  const [stockBatches, setStockBatches] = useState<any[]>([]);
+  const [dayPurchases, setDayPurchases] = useState<any[]>([]);
+  const [dayMovements, setDayMovements] = useState<any[]>([]);
+  const [registerStatus, setRegisterStatus] = useState<string>("open");
+  const [carriedOpenings, setCarriedOpenings] = useState<Record<string, number>>({});
   const [registerEntries, setRegisterEntries] = useState<Record<string, number>>({});
   const [draftEntries, setDraftEntries] = useState<Record<string, string>>({});
   const [draftOpenings, setDraftOpenings] = useState<Record<string, string>>({});
@@ -77,24 +225,70 @@ export default function InventoryPage() {
     try {
       const supabase = createClient();
       const dateStr = targetDate || selectedDate || getTodayIST();
-      const [catRes, prodRes, movRes] = await Promise.all([
+      const dayStartIso = getISTDayStart(dateStr).toISOString();
+      const dayEndIso = getISTDayEnd(dateStr).toISOString();
+
+      const [catRes, prodRes, movRes, batchesRes, dayPurchRes, dayMovRes] = await Promise.all([
         supabase.from("categories").select("*").eq("is_archived", false).order("display_order"),
         supabase.from("products").select("*, categories(name)").eq("is_archived", false).order("name"),
         supabase.from("inventory_movements").select("*, products(name)").order("created_at", { ascending: false }).limit(250),
+        (supabase.from("stock_batches") as any).select("*").eq("is_depleted", false).order("purchase_date", { ascending: true }).order("created_at", { ascending: true }),
+        (supabase.from("stock_purchases") as any).select("*").eq("purchase_date", dateStr).order("created_at", { ascending: true }),
+        (supabase.from("inventory_movements") as any).select("*").gte("created_at", dayStartIso).lt("created_at", dayEndIso).order("created_at", { ascending: true }),
       ]);
       const prods = (prodRes.data ?? []).map((p: any) => ({ ...p, category_name: p.categories?.name ?? "Uncategorized" }));
       setCategories(catRes.data ?? []);
       setProducts(prods);
       setMovements(movRes.data ?? []);
+      setStockBatches(batchesRes.data ?? []);
+      setDayPurchases(dayPurchRes.data ?? []);
+      setDayMovements(dayMovRes.data ?? []);
 
-      // Load register entries for date
-      const { data: regData } = await (supabase.from("inventory_register_entries") as any)
-        .select("*")
-        .eq("register_date", dateStr);
+      // Load current day's register (and fallback to previous day's closing for carry-forward opening)
+      const { data: currReg } = await (supabase.from("inventory_registers") as any)
+        .select("id, status")
+        .eq("register_date", dateStr)
+        .maybeSingle();
+
+      setRegisterStatus(currReg?.status ?? "open");
+
       const entries: Record<string, number> = {};
-      for (const row of regData ?? []) {
-        entries[row.product_id] = row.actual_closing_grams;
+      const openingsMap: Record<string, number> = {};
+
+      if (currReg?.id) {
+        const { data: regEntries } = await (supabase.from("inventory_register_entries") as any)
+          .select("product_id, opening_stock_grams, actual_closing_grams")
+          .eq("register_id", currReg.id);
+        for (const row of regEntries ?? []) {
+          if (row.opening_stock_grams !== null && row.opening_stock_grams !== undefined) {
+            openingsMap[row.product_id] = row.opening_stock_grams;
+          }
+          if (row.actual_closing_grams !== null && row.actual_closing_grams !== undefined) {
+            entries[row.product_id] = row.actual_closing_grams;
+          }
+        }
       }
+
+      // Carry forward previous finalized/saved day's closing as today's opening when not yet set
+      const { data: prevReg } = await (supabase.from("inventory_registers") as any)
+        .select("id")
+        .lt("register_date", dateStr)
+        .order("register_date", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (prevReg?.id) {
+        const { data: prevEntries } = await (supabase.from("inventory_register_entries") as any)
+          .select("product_id, actual_closing_grams")
+          .eq("register_id", prevReg.id);
+        for (const row of prevEntries ?? []) {
+          if (openingsMap[row.product_id] === undefined && row.actual_closing_grams !== null && row.actual_closing_grams !== undefined) {
+            openingsMap[row.product_id] = row.actual_closing_grams;
+          }
+        }
+      }
+
+      setCarriedOpenings(openingsMap);
       setRegisterEntries(entries);
       setDraftEntries(
         Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, String(v / 1000)]))
@@ -174,35 +368,132 @@ export default function InventoryPage() {
   }
 
   function getRegisterRow(p: any) {
+    const dateStr = selectedDate || getTodayIST();
     const openingDraft = draftOpenings[p.id];
+    const defaultOpeningGrams =
+      carriedOpenings[p.id] !== undefined ? carriedOpenings[p.id] : (p.current_stock_grams ?? 0);
     const opening =
       openingDraft !== undefined && openingDraft !== "" && !isNaN(parseFloat(openingDraft))
         ? Math.round(parseFloat(openingDraft) * 1000)
-        : (p.current_stock_grams ?? 0);
-    const purchased = movements
-      .filter(m => m.product_id === p.id && m.movement_type === "purchase")
-      .reduce((s: number, m: any) => s + (m.quantity_grams ?? 0), 0);
-    const wastage = movements
+        : defaultOpeningGrams;
+
+    // Today's purchases from stock_purchases (fallback to dayMovements)
+    const prodDayPurch = dayPurchases
+      .filter(sp => sp.product_id === p.id)
+      .map(sp => ({
+        qtyGrams: sp.quantity_grams ?? 0,
+        costPerKgPaise: sp.cost_per_kg_paise ?? 0,
+      }));
+    const todayPurchases: FifoBatchItem[] =
+      prodDayPurch.length > 0
+        ? prodDayPurch
+        : dayMovements
+            .filter(m => m.product_id === p.id && m.movement_type === "purchase")
+            .map(m => ({
+              qtyGrams: m.quantity_grams ?? 0,
+              costPerKgPaise: m.unit_cost_paise ?? 0,
+            }));
+
+    // Opening FIFO batches = active stock_batches purchased strictly before dateStr
+    const openingBatches: FifoBatchItem[] = stockBatches
+      .filter(b => b.product_id === p.id && (!b.purchase_date || b.purchase_date < dateStr))
+      .map(b => ({
+        qtyGrams: b.remaining_quantity_grams ?? 0,
+        costPerKgPaise: b.cost_per_kg_paise ?? 0,
+      }));
+
+    const wastage = dayMovements
       .filter(m => m.product_id === p.id && m.movement_type === "wastage")
       .reduce((s: number, m: any) => s + (m.quantity_grams ?? 0), 0);
+
     const draftKg = draftEntries[p.id] ?? "";
     const actualGrams = draftKg !== "" && !isNaN(parseFloat(draftKg)) ? Math.round(parseFloat(draftKg) * 1000) : null;
-    const usedGrams = actualGrams !== null ? Math.max(0, opening + purchased - wastage - actualGrams) : null;
-    const costPerGram = analyticsData?.avgCostMap?.[p.id] ?? (p.selling_price_per_kg_paise ? p.selling_price_per_kg_paise / 1000 : 0);
-    const stockValuePaise = actualGrams !== null ? Math.round(actualGrams * costPerGram) : Math.round(opening * costPerGram);
+
+    const avgCostPerKg = Math.round((analyticsData?.avgCostMap?.[p.id] ?? 0) * 1000);
+    const fallbackCostPerKgPaise =
+      avgCostPerKg > 0 ? avgCostPerKg : (p.selling_price_per_kg_paise ?? 0);
+
+    const fifo = calculateFifoSummary({
+      openingGrams: opening,
+      openingBatches,
+      todayPurchases,
+      wastageGrams: wastage,
+      closingActualGrams: actualGrams,
+      fallbackCostPerKgPaise,
+    });
+
     const isCounted = actualGrams !== null;
-    return { opening, purchased, wastage, actualGrams, usedGrams, stockValuePaise, isCounted };
+    return {
+      opening,
+      openingAvgCostPerKgPaise: fifo.openingAvgCostPerKgPaise,
+      purchased: fifo.purchasedGrams,
+      wastage,
+      actualGrams,
+      usedGrams: fifo.usedGrams,
+      usedCostPaise: fifo.usedCostPaise,
+      usedBreakdown: fifo.usedBreakdown,
+      stockValuePaise: fifo.stockValuePaise,
+      closingBreakdown: fifo.closingBreakdown,
+      isCounted,
+    };
+  }
+
+  async function ensureRegisterId(supabase: ReturnType<typeof createClient>, shopId: string, dateStr: string, status = "draft") {
+    const { data: existing } = await (supabase.from("inventory_registers") as any)
+      .select("id")
+      .eq("shop_id", shopId)
+      .eq("register_date", dateStr)
+      .maybeSingle();
+    if (existing?.id) return existing.id as string;
+
+    const { data: created, error: crErr } = await (supabase.from("inventory_registers") as any)
+      .insert({ shop_id: shopId, register_date: dateStr, status })
+      .select("id")
+      .single();
+    if (crErr) throw crErr;
+    return created.id as string;
   }
 
   async function saveDraft() {
     setSavingDraft(true);
     try {
       const supabase = createClient();
+      const shopId = await resolveShopId(supabase);
+      if (!shopId) throw new Error("Shop profile not found. Please sign in.");
       const dateStr = selectedDate || getTodayIST();
       const now = new Date().toISOString();
+      const registerId = await ensureRegisterId(supabase, shopId, dateStr, "draft");
 
-      // 1. Save any edited Opening stock values directly to products
       const openingIds = Object.keys(draftOpenings).filter(id => draftOpenings[id] !== "" && !isNaN(parseFloat(draftOpenings[id])));
+      const closingIds = Object.keys(draftEntries).filter(id => draftEntries[id] !== "" && !isNaN(parseFloat(draftEntries[id])));
+      const touchedIds = Array.from(new Set([...openingIds, ...closingIds]));
+
+      if (touchedIds.length === 0) {
+        showError("Enter at least one Opening or Closing count before saving.");
+        return;
+      }
+
+      const rows = touchedIds.map(pid => {
+        const prod = products.find(p => p.id === pid);
+        const r = prod ? getRegisterRow(prod) : null;
+        return {
+          register_id: registerId,
+          product_id: pid,
+          opening_stock_grams: r?.opening ?? 0,
+          purchased_grams: r?.purchased ?? 0,
+          sold_grams: 0,
+          wastage_grams: r?.wastage ?? 0,
+          adjustment_grams: 0,
+          actual_closing_grams: r?.actualGrams ?? null,
+          updated_at: now,
+        };
+      });
+
+      const { error: err } = await (supabase.from("inventory_register_entries") as any)
+        .upsert(rows, { onConflict: "register_id,product_id" });
+      if (err) throw err;
+
+      // Also update current_stock_grams for any explicitly edited openings
       for (const pid of openingIds) {
         const openingGrams = Math.round(parseFloat(draftOpenings[pid]) * 1000);
         await (supabase.from("products") as any)
@@ -210,30 +501,8 @@ export default function InventoryPage() {
           .eq("id", pid);
       }
 
-      // 2. Save closing counts to inventory_register_entries
-      const rows = products
-        .filter(p => draftEntries[p.id] !== undefined && draftEntries[p.id] !== "")
-        .map(p => ({
-          product_id: p.id,
-          shop_id: null,
-          register_date: dateStr,
-          actual_closing_grams: Math.round(parseFloat(draftEntries[p.id]) * 1000),
-          status: "counted",
-          updated_at: now,
-        }));
-
-      if (rows.length === 0 && openingIds.length === 0) {
-        showError("Enter at least one Opening or Closing count before saving.");
-        return;
-      }
-      if (rows.length > 0) {
-        const { error: err } = await (supabase.from("inventory_register_entries") as any)
-          .upsert(rows, { onConflict: "product_id,register_date" });
-        if (err) throw err;
-      }
-
       setDraftOpenings({});
-      success(`Saved ${openingIds.length} opening & ${rows.length} closing counts`);
+      success(`Saved ${rows.length} register entries`);
       await loadData(dateStr);
     } catch (e: any) {
       showError("Save failed: " + e.message);
@@ -243,22 +512,74 @@ export default function InventoryPage() {
   }
 
   async function finalizeDay() {
-    if (!confirm("Finalize this day's register? Closing actuals will become tomorrow's opening stock.")) return;
+    if (!confirm("Finalize this day's register? Closing actuals & FIFO batch costs will carry forward as tomorrow's opening stock.")) return;
     setFinalizingDay(true);
     try {
       const supabase = createClient();
+      const shopId = await resolveShopId(supabase);
+      if (!shopId) throw new Error("Shop profile not found. Please sign in.");
       const dateStr = selectedDate || getTodayIST();
-      const toUpdate = products.filter(p => draftEntries[p.id] !== undefined && draftEntries[p.id] !== "");
-      for (const p of toUpdate) {
-        const grams = Math.round(parseFloat(draftEntries[p.id]) * 1000);
-        await (supabase.from("products") as any)
-          .update({ current_stock_grams: grams, updated_at: new Date().toISOString() })
-          .eq("id", p.id);
+      const now = new Date().toISOString();
+      const registerId = await ensureRegisterId(supabase, shopId, dateStr, "finalized");
+
+      const countedProducts = products.filter(p => draftEntries[p.id] !== undefined && draftEntries[p.id] !== "");
+      if (countedProducts.length === 0) {
+        showError("Count at least one product before finalizing.");
+        return;
       }
-      await (supabase.from("inventory_register_entries") as any)
-        .update({ status: "finalized" })
-        .eq("register_date", dateStr);
-      success("Day register finalized! Opening stock updated.");
+
+      const entriesToSave = countedProducts.map(p => {
+        const r = getRegisterRow(p);
+        return {
+          register_id: registerId,
+          product_id: p.id,
+          opening_stock_grams: r.opening,
+          purchased_grams: r.purchased,
+          sold_grams: 0,
+          wastage_grams: r.wastage,
+          adjustment_grams: 0,
+          actual_closing_grams: r.actualGrams,
+          updated_at: now,
+        };
+      });
+
+      const { error: upErr } = await (supabase.from("inventory_register_entries") as any)
+        .upsert(entriesToSave, { onConflict: "register_id,product_id" });
+      if (upErr) throw upErr;
+
+      // Update products' current_stock_grams & consume FIFO stock_batches
+      for (const p of countedProducts) {
+        const r = getRegisterRow(p);
+        const closingGrams = r.actualGrams ?? 0;
+
+        await (supabase.from("products") as any)
+          .update({ current_stock_grams: closingGrams, updated_at: now })
+          .eq("id", p.id);
+
+        // Consume wastage + used from oldest active stock_batches in FIFO order
+        let toConsume = (r.wastage ?? 0) + (r.usedGrams ?? 0);
+        const prodBatches = stockBatches.filter(b => b.product_id === p.id && b.remaining_quantity_grams > 0);
+        for (const batch of prodBatches) {
+          if (toConsume <= 0) break;
+          const take = Math.min(batch.remaining_quantity_grams, toConsume);
+          const nextRemaining = batch.remaining_quantity_grams - take;
+          toConsume -= take;
+          await (supabase.from("stock_batches") as any)
+            .update({
+              remaining_quantity_grams: nextRemaining,
+              is_depleted: nextRemaining <= 0,
+              updated_at: now,
+            })
+            .eq("id", batch.id);
+        }
+      }
+
+      await (supabase.from("inventory_registers") as any)
+        .update({ status: "finalized", finalized_at: now, updated_at: now })
+        .eq("id", registerId);
+
+      setDraftOpenings({});
+      success("Day register finalized! Closing stock & FIFO batches carried forward.");
       await loadData(dateStr);
     } catch (e: any) {
       showError("Finalize failed: " + e.message);
@@ -335,11 +656,11 @@ export default function InventoryPage() {
   return (
     <div className="p-4 lg:p-6 space-y-5 max-w-[1480px] mx-auto pb-28">
       {/* ── Hero Banner ── */}
-      <div className="rounded-3xl bg-[#0F172A] text-white p-5 sm:p-6 shadow-md border border-slate-800">
+      <div className="rounded-3xl bg-[#06483D] text-white p-5 sm:p-6 shadow-md border border-[#095c4e]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-medium text-emerald-300 mb-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-medium text-[#F2E47F] mb-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F2E47F]" />
               FIFO Inventory &amp; Daily Register
             </div>
             <h1 className="text-2xl font-bold tracking-tight">Inventory Management</h1>
@@ -393,7 +714,7 @@ export default function InventoryPage() {
                 onClick={() => setActiveTab(key)}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all ${
                   active
-                    ? "bg-[#0F172A] text-white shadow-sm"
+                    ? "bg-[#06483D] text-white shadow-sm"
                     : "text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
                 }`}
               >
@@ -480,7 +801,7 @@ export default function InventoryPage() {
                 <div key={cat.id} className="bg-white rounded-2xl border border-border shadow-card overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-border bg-bg-secondary/40">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-[#0F172A] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-full bg-[#06483D] text-[#F2E47F] text-xs font-bold flex items-center justify-center shrink-0">
                         {cat.code}
                       </div>
                       <div>
@@ -524,15 +845,22 @@ export default function InventoryPage() {
                                 </span>
                               </td>
                               <td className="py-3 px-3 text-center">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  step={0.01}
-                                  placeholder="0.00"
-                                  value={draftOpenings[p.id] ?? ((p.current_stock_grams ?? 0) / 1000).toFixed(2)}
-                                  onChange={e => setDraftOpenings(prev => ({ ...prev, [p.id]: e.target.value }))}
-                                  className="w-24 h-8 px-2.5 rounded-lg border border-border bg-white text-center text-xs font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                                />
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={0.01}
+                                    placeholder="0.00"
+                                    value={draftOpenings[p.id] ?? (r.opening / 1000).toFixed(2)}
+                                    onChange={e => setDraftOpenings(prev => ({ ...prev, [p.id]: e.target.value }))}
+                                    className="w-24 h-8 px-2.5 rounded-lg border border-border bg-white text-center text-xs font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                  />
+                                  {r.opening > 0 && r.openingAvgCostPerKgPaise > 0 && (
+                                    <span className="text-[10px] text-text-muted tabular-nums">
+                                      (₹{(r.openingAvgCostPerKgPaise / 100).toFixed(2)}/kg)
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-3 px-3 text-center">
                                 <div className="inline-flex items-center gap-1.5">
@@ -566,11 +894,34 @@ export default function InventoryPage() {
                                   className="w-24 h-8 px-2.5 rounded-lg border border-border bg-white text-center text-xs font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
                                 />
                               </td>
-                              <td className="py-3 px-3 text-right text-xs font-semibold text-text-primary tabular-nums">
-                                {formatPaise(r.stockValuePaise)}
+                              <td className="py-3 px-3 text-right tabular-nums">
+                                <div className="text-xs font-bold text-text-primary">
+                                  ₹{(r.stockValuePaise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </div>
+                                {r.closingBreakdown && (
+                                  <div className="text-[10px] text-text-muted mt-0.5">
+                                    ({r.closingBreakdown})
+                                  </div>
+                                )}
                               </td>
-                              <td className="py-3 px-3 text-center text-xs font-medium text-text-secondary tabular-nums">
-                                {r.usedGrams !== null ? `${(r.usedGrams / 1000).toFixed(2)} kg` : "—"}
+                              <td className="py-3 px-3 text-center tabular-nums">
+                                {r.usedGrams !== null ? (
+                                  <div className="flex flex-col items-center">
+                                    <span className="text-xs font-bold text-[#CA340A]">
+                                      {formatKgNum(r.usedGrams)}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-text-primary">
+                                      {formatPaise(r.usedCostPaise)}
+                                    </span>
+                                    {r.usedBreakdown && (
+                                      <span className="text-[10px] text-text-muted">
+                                        ({r.usedBreakdown})
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-text-muted">—</span>
+                                )}
                               </td>
                               <td className="py-3 px-4 text-center">
                                 <span
@@ -594,7 +945,7 @@ export default function InventoryPage() {
 
               {/* Sticky Bottom Action Bar */}
               <div className="fixed bottom-4 left-4 right-4 z-30 max-w-[1440px] mx-auto">
-                <div className="rounded-2xl bg-[#0F172A] text-white px-5 py-3 shadow-xl border border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                <div className="rounded-2xl bg-[#06483D] text-white px-5 py-3 shadow-xl border border-[#095c4e] flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 text-xs">
                     <span className="font-semibold">{countedToday} of {products.length} items counted</span>
                     {hasUnsaved && (
@@ -1192,33 +1543,57 @@ function PurchaseModal({
     setSaving(true);
     try {
       const supabase = createClient();
+      const shopId = await resolveShopId(supabase);
+      if (!shopId) throw new Error("Shop profile not found. Please sign in.");
       const now = new Date().toISOString();
 
-      await (supabase.from("stock_purchases") as any).insert({
-        shop_id: null,
+      const { data: purchaseRow, error: purchErr } = await (supabase.from("stock_purchases") as any)
+        .insert({
+          shop_id: shopId,
+          product_id: productId,
+          supplier_name_snapshot: supplier || null,
+          invoice_number: invoice || null,
+          quantity_grams: quantityGrams,
+          cost_per_kg_paise: pricePerKgPaise,
+          total_cost_paise: totalCostPaise,
+          purchase_date: purchaseDate,
+          notes: notes || null,
+          created_at: now,
+          updated_at: now,
+        })
+        .select("id")
+        .single();
+      if (purchErr) throw purchErr;
+
+      // Create FIFO stock batch for this purchase
+      const { error: batchErr } = await (supabase.from("stock_batches") as any).insert({
+        shop_id: shopId,
         product_id: productId,
-        supplier_name_snapshot: supplier || null,
-        invoice_number: invoice || null,
-        quantity_grams: quantityGrams,
-        purchase_cost_per_kg_paise: pricePerKgPaise,
-        total_purchase_cost_paise: totalCostPaise,
+        purchase_id: purchaseRow.id,
+        original_quantity_grams: quantityGrams,
+        remaining_quantity_grams: quantityGrams,
+        cost_per_kg_paise: pricePerKgPaise,
         purchase_date: purchaseDate,
-        notes: notes || null,
+        is_depleted: false,
         created_at: now,
         updated_at: now,
       });
+      if (batchErr) throw batchErr;
 
-      await (supabase.from("inventory_movements") as any).insert({
-        shop_id: null,
+      const { error: movErr } = await (supabase.from("inventory_movements") as any).insert({
+        shop_id: shopId,
         product_id: productId,
         movement_type: "purchase",
         quantity_grams: quantityGrams,
         direction: 1,
         unit_cost_paise: pricePerKgPaise,
         total_cost_paise: totalCostPaise,
-        notes: notes || null,
+        reference_id: purchaseRow.id,
+        reference_type: "stock_purchase",
+        notes: notes || (supplier ? `Supplier: ${supplier}` : null),
         created_at: now,
       });
+      if (movErr) throw movErr;
 
       const product = products.find(p => p.id === productId);
       if (product) {
@@ -1340,10 +1715,12 @@ function WastageModal({
     setSaving(true);
     try {
       const supabase = createClient();
+      const shopId = await resolveShopId(supabase);
+      if (!shopId) throw new Error("Shop profile not found. Please sign in.");
       const now = new Date().toISOString();
       const product = products.find(p => p.id === productId);
-      await (supabase.from("inventory_movements") as any).insert({
-        shop_id: null,
+      const { error: movErr } = await (supabase.from("inventory_movements") as any).insert({
+        shop_id: shopId,
         product_id: productId,
         movement_type: "wastage",
         quantity_grams: quantityGrams,
@@ -1351,6 +1728,7 @@ function WastageModal({
         notes: `${reason}${notes ? ": " + notes : ""}`,
         created_at: now,
       });
+      if (movErr) throw movErr;
 
       if (product) {
         await (supabase.from("products") as any)
