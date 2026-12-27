@@ -119,24 +119,16 @@ export function generateReceipt(data: ReceiptData): Uint8Array {
     add(CMD.LF);
   }
 
-  // Shop name
+  // Shop name (without address & phone per user preference)
   add(CMD.ALIGN_CENTER, CMD.BOLD_ON, CMD.DOUBLE_HEIGHT_ON);
   add(line(center(data.shopName, W)));
   add(CMD.DOUBLE_HEIGHT_OFF, CMD.BOLD_OFF);
-
-  if (data.shopAddress) {
-    add(line(center(data.shopAddress, W)));
-  }
-  if (data.shopPhone) {
-    add(line(center(data.shopPhone, W)));
-  }
 
   add(CMD.LF);
   add(CMD.ALIGN_LEFT);
   add(line(divider(W)));
 
-  // Bill info
-  add(line(`Bill No: ${data.billNumber}`));
+  // Bill info (Date & Cashier — no Bill No per user preference)
   add(line(`Date: ${formatISTDateTime(data.createdAt)}`));
   add(line(`Cashier: ${data.cashierName}`));
   add(line(divider(W)));

@@ -178,6 +178,16 @@ export function setPrinterTransport(transport: PrinterTransport) {
   _activePrinter = transport;
 }
 
+/**
+ * Returns true ONLY when an actual hardware Bluetooth / Android bridge printer
+ * is connected (false when using default BrowserPrint fallback or disconnected).
+ */
+export function isHardwarePrinterConnected(): boolean {
+  if (!_activePrinter) return false;
+  if (_activePrinter instanceof BrowserPrintTransport) return false;
+  return _activePrinter.getStatus() === "connected";
+}
+
 // ============================================================
 // Android Native Bridge Transport
 // Communicates with the native Kotlin PrinterBridge via

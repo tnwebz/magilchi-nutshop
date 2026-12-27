@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
-import { Trash2, Pencil, Plus, Minus } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { Trash2, Pencil, Plus, Minus, Printer } from "lucide-react";
 import { getCartTotals } from "@/lib/offline/cart";
 import { formatPaise, formatWeight } from "@/lib/pricing/calculations";
+import { isHardwarePrinterConnected } from "@/lib/printer/transport";
 import type { CartItem } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
 
@@ -27,10 +28,18 @@ export function BillPanel({
   onCheckout,
 }: BillPanelProps) {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [printerConnected, setPrinterConnected] = useState(false);
   const totals = getCartTotals(items);
 
+  useEffect(() => {
+    const check = () => setPrinterConnected(isHardwarePrinterConnected());
+    check();
+    const id = setInterval(check, 2000);
+    return () => clearInterval(id);
+  }, []);
+
   return (
-    <aside className="w-72 xl:w-80 shrink-0 flex flex-col h-full bg-bg-card border-l border-border">
+    <aside className="w-full lg:w-80 xl:w-96 flex-1 min-h-0 flex flex-col bg-bg-card lg:border-l border-border overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <div>
@@ -106,18 +115,19 @@ export function BillPanel({
           </div>
         )}
 
-        <div className="p-3 space-y-2">
+        <div className="p-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2 shrink-0">
           <button
             onClick={onCheckout}
             disabled={items.length === 0}
             className={cn(
-              "w-full py-3.5 rounded-md font-bold text-sm transition-colors",
+              "w-full py-3.5 rounded-md font-bold text-sm transition-colors flex items-center justify-center gap-2",
               items.length > 0
                 ? "bg-olive text-white hover:bg-olive-dark"
                 : "bg-bg-secondary text-text-muted cursor-not-allowed"
             )}
           >
-            PAY & PRINT BILL
+            {printerConnected && <Printer className="h-4 w-4" />}
+            {printerConnected ? "PAY & PRINT BILL" : "RECEIVE PAYMENT"}
           </button>
         </div>
       </div>

@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/client";
 import { getDB, generateUUID, generateBillNumber } from "@/lib/offline/db";
 import { enqueueSync, runSync } from "@/lib/sync/engine";
 import { getTodayIST } from "@/lib/timezone/ist";
+import { generateReceipt } from "@/lib/printer/receipt";
+import { getPrinterTransport, isHardwarePrinterConnected } from "@/lib/printer/transport";
 import type { CartItem } from "@/lib/supabase/types";
 
 type PaymentMethod = "cash" | "upi" | "credit";
@@ -29,6 +31,7 @@ export function PaymentModal({ cartItems, onComplete, onClose }: PaymentModalPro
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitLock, setSubmitLock] = useState(false);
+  const printerConnected = isHardwarePrinterConnected();
 
   const totals = getCartTotals(cartItems);
   const grandTotalPaise = totals.grandTotalPaise;
@@ -133,6 +136,48 @@ export function PaymentModal({ cartItems, onComplete, onClose }: PaymentModalPro
 
       if (typeof navigator !== "undefined" && navigator.onLine) {
         runSync().catch(() => {});
+      }
+
+      // Print ONLY if a hardware Bluetooth / Android bridge printer is connected
+      if (isHardwarePrinterConnected()) {
+        try {
+          const paperWidth =
+            (typeof localStorage !== "undefined" &&
+              (localStorage.getItem("printer_paper_width") as "58mm" | "80mm")) ||
+            "58mm";
+          const shopName =
+            (typeof localStorage !== "undefined" && localStorage.getItem("shop_name")) ||
+            "Magilchi Nut";
+          const footer =
+            (typeof localStorage !== "undefined" && localStorage.getItem("receipt_footer")) ||
+            "Thank You! Visit Again";
+
+          const receiptBytes = generateReceipt({
+            shopName,
+            shopAddress: "",
+            shopPhone: "",
+            billNumber,
+            createdAt: new Date(now),
+            cashierName: "Cashier",
+            items: cartItems.map((i) => ({
+              productName: i.product_name,
+              quantityGrams: i.quantity_grams,
+              pricePerKgPaise: i.price_per_kg_paise,
+              finalAmountPaise: i.final_amount_paise,
+            })),
+            totalWeightGrams: totals.totalWeightGrams,
+            subtotalPaise: totals.subtotalPaise,
+            roundingAdjPaise: totals.totalRoundingAdjPaise,
+            grandTotalPaise,
+            paymentMethod: method,
+            upiRef: upiRef || undefined,
+            footer,
+            paperWidth,
+          });
+          await getPrinterTransport().print(receiptBytes);
+        } catch (printErr) {
+          console.warn("Print failed (order still saved):", printErr);
+        }
       }
 
       onComplete(billNumber, grandTotalPaise);
@@ -264,7 +309,13 @@ export function PaymentModal({ cartItems, onComplete, onClose }: PaymentModalPro
             disabled={!canSubmit || loading}
             className="flex-1 py-2.5 rounded-md bg-olive text-white text-sm font-bold hover:bg-olive-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {loading ? "Saving..." : method === "credit" ? "Save Credit Bill" : "Confirm Payment"}
+            {loading
+              ? "Saving..."
+              : method === "credit"
+                ? printerConnected ? "Save & Print Credit" : "Save Credit Bill"
+                : printerConnected
+                  ? "Receive & Print Bill"
+                  : "Receive Payment"}
           </button>
         </div>
       </div>

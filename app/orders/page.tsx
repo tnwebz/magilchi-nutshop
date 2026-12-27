@@ -86,7 +86,6 @@ export default function OrdersPage() {
   async function loadOrders(reset = true) {
     if (reset) { setLoading(true); setPage(0); } else setLoadingMore(true);
     try {
-      const supabase = createClient();
       const now = new Date();
       let startDate: Date;
       const pg = reset ? 0 : page + 1;
@@ -94,36 +93,79 @@ export default function OrdersPage() {
       if (dateFilter === "today") {
         startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       } else if (dateFilter === "yesterday") {
-        const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-        startDate = y;
+        startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
       } else if (dateFilter === "week") {
         startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
       } else {
         startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
       }
 
-      let query = supabase
-        .from("orders")
-        .select("id, bill_number, grand_total_paise, payment_method, payment_status, status, created_at, sync_status, customer_name_snapshot, amount_outstanding_paise")
-        .gte("created_at", startDate.toISOString())
-        .order("created_at", { ascending: false })
-        .range(pg * PAGE_SIZE, pg * PAGE_SIZE + PAGE_SIZE - 1);
+      // 1. Always load local IndexedDB orders first (works 100% offline)
+      let localRows: OrderSummary[] = [];
+      try {
+        const { getDB } = await import("@/lib/offline/db");
+        const db = getDB();
+        const allLocal = await db.orders.toArray();
+        localRows = allLocal
+          .filter((o) => new Date(o.created_at) >= startDate)
+          .filter((o) => {
+            if (!search) return true;
+            const q = search.toLowerCase();
+            return (
+              o.bill_number.toLowerCase().includes(q) ||
+              (o.customer_name ?? "").toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .map((o) => ({
+            id: o.server_id ?? o.local_id,
+            bill_number: o.bill_number,
+            grand_total_paise: o.grand_total_paise,
+            payment_method: o.payment_method,
+            payment_status: o.payment_status,
+            status: "completed",
+            created_at: o.created_at,
+            sync_status: o.sync_status,
+            customer_name_snapshot: o.customer_name,
+            amount_outstanding_paise: o.amount_outstanding_paise,
+          }));
+      } catch {}
 
-      if (search) {
-        query = query.or(`bill_number.ilike.%${search}%,customer_name_snapshot.ilike.%${search}%`);
+      if (reset) {
+        setOrders(localRows);
       }
 
-      const { data } = await query;
-      const rows = (data ?? []) as OrderSummary[];
-      setHasMore(rows.length === PAGE_SIZE);
-      if (reset) {
-        setOrders(rows);
+      // 2. If online, fetch server orders and merge (keep unsynced local orders at top)
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        const supabase = createClient();
+        let query = supabase
+          .from("orders")
+          .select("id, bill_number, grand_total_paise, payment_method, payment_status, status, created_at, sync_status, customer_name_snapshot, amount_outstanding_paise")
+          .gte("created_at", startDate.toISOString())
+          .order("created_at", { ascending: false })
+          .range(pg * PAGE_SIZE, pg * PAGE_SIZE + PAGE_SIZE - 1);
+
+        if (search) {
+          query = query.or(`bill_number.ilike.%${search}%,customer_name_snapshot.ilike.%${search}%`);
+        }
+
+        const { data } = await query;
+        const serverRows = (data ?? []) as OrderSummary[];
+        setHasMore(serverRows.length === PAGE_SIZE);
+
+        if (reset) {
+          const serverBills = new Set(serverRows.map((r) => r.bill_number));
+          const unsyncedLocal = localRows.filter((l) => !serverBills.has(l.bill_number));
+          setOrders([...unsyncedLocal, ...serverRows]);
+        } else {
+          setOrders(prev => [...prev, ...serverRows]);
+          setPage(pg);
+        }
       } else {
-        setOrders(prev => [...prev, ...rows]);
-        setPage(pg);
+        setHasMore(false);
       }
     } catch {
-      setOrders([]);
+      // Keep whatever local rows were loaded
     } finally {
       setLoading(false);
       setLoadingMore(false);
@@ -132,6 +174,47 @@ export default function OrdersPage() {
 
   async function loadOrderDetail(orderId: string) {
     try {
+      // Check local IndexedDB first (for offline / unsynced orders)
+      try {
+        const { getDB } = await import("@/lib/offline/db");
+        const db = getDB();
+        const local = await db.orders.get(orderId) ||
+          (await db.orders.where("server_id").equals(orderId).first());
+        if (local && (typeof navigator === "undefined" || !navigator.onLine || !local.server_id)) {
+          setSelectedOrder({
+            id: local.server_id ?? local.local_id,
+            bill_number: local.bill_number,
+            grand_total_paise: local.grand_total_paise,
+            payment_method: local.payment_method,
+            payment_status: local.payment_status,
+            status: "completed",
+            created_at: local.created_at,
+            sync_status: local.sync_status,
+            customer_name_snapshot: local.customer_name,
+            amount_outstanding_paise: local.amount_outstanding_paise,
+            subtotal_paise: local.subtotal_paise,
+            total_rounding_adj_paise: local.total_rounding_adj_paise,
+            print_count: 0,
+            cashier: { full_name: "Cashier" },
+            shop: { name: "Magilchi Nut", address_line1: null, phone: null },
+            order_items: local.items.map((it) => ({
+              product_name_snapshot: it.product_name,
+              quantity_grams: it.quantity_grams,
+              price_per_kg_paise_snapshot: it.price_per_kg_paise,
+              final_amount_paise: it.final_amount_paise,
+              rounding_adj_paise: it.rounding_adj_paise,
+            })),
+            payments: local.payments.map((p) => ({
+              id: p.local_id,
+              method: p.method,
+              amount_paise: p.amount_paise,
+              reference: p.reference,
+            })),
+          });
+          return;
+        }
+      } catch {}
+
       const supabase = createClient();
       const { data } = await supabase
         .from("orders")
