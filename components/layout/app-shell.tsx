@@ -197,7 +197,7 @@ export function AppShell({ children, title }: AppShellProps) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="flex h-screen overflow-hidden bg-bg-main">
+    <div className="flex h-dvh overflow-hidden bg-bg-main">
       <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <Header

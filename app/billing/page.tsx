@@ -31,11 +31,32 @@ export default function BillingPage() {
   const [paymentModal, setPaymentModal] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState<{ billNumber: string; total: number } | null>(null);
 
-  // Load catalog
+  // LOCAL-FIRST catalog loading:
+  // 1. Instantly load from IndexedDB (<5ms) — works 100% offline with zero spinner.
+  // 2. Silently refresh from Supabase in the background ONLY when online.
   const loadCatalog = useCallback(async () => {
-    setLoading(true);
+    let hadLocalData = false;
     try {
-      // Try to load from server
+      const [cachedCats, cachedProds] = await Promise.all([
+        getCachedCategories(),
+        getCachedProducts(),
+      ]);
+      if (cachedCats.length > 0 || cachedProds.length > 0) {
+        setCategories(cachedCats);
+        setProducts(cachedProds);
+        hadLocalData = true;
+        setLoading(false);
+      }
+    } catch {
+      // IndexedDB unavailable — proceed to network
+    }
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+
+    try {
       const supabase = createClient();
       const [catRes, prodRes] = await Promise.all([
         supabase.from("categories").select("*").eq("is_archived", false).order("display_order"),
@@ -43,20 +64,17 @@ export default function BillingPage() {
       ]);
 
       if (!catRes.error && !prodRes.error && catRes.data && prodRes.data) {
-        await updateCatalogCache(catRes.data as any, prodRes.data as any);
-        setCategories(catRes.data as unknown as CachedCategory[]);
-        setProducts(prodRes.data as unknown as CachedProduct[]);
-      } else {
-        throw new Error("Server unavailable");
+        if (catRes.data.length > 0 || prodRes.data.length > 0) {
+          await updateCatalogCache(catRes.data as any, prodRes.data as any);
+          setCategories(catRes.data as unknown as CachedCategory[]);
+          setProducts(prodRes.data as unknown as CachedProduct[]);
+        }
       }
     } catch {
-      // Fallback to IndexedDB cache
-      const [cats, prods] = await Promise.all([
-        getCachedCategories(),
-        getCachedProducts(),
-      ]);
-      setCategories(cats);
-      setProducts(prods);
+      // Offline or flaky connection — keep local IndexedDB data intact!
+      if (!hadLocalData) {
+        setLoading(false);
+      }
     } finally {
       setLoading(false);
     }
@@ -105,6 +123,9 @@ export default function BillingPage() {
     const { product, editItem } = weightModal;
     if (!product || !product.selling_price_per_kg_paise) return;
 
+    const catName =
+      categories.find((c) => c.id === product.category_id)?.name ?? "";
+
     if (editItem) {
       // Update existing item
       setCartItems((prev) => updateCartItemGrams(prev, editItem.local_id, grams));
@@ -115,7 +136,7 @@ export default function BillingPage() {
           id: product.id,
           name: product.name,
           category_id: product.category_id,
-          category_name: "", // will be filled from cache if needed
+          category_name: catName,
           selling_price_per_kg_paise: product.selling_price_per_kg_paise!,
           price_version: product.price_version,
         }, grams, keepSeparate)
@@ -147,8 +168,8 @@ export default function BillingPage() {
   const cartCount = cartItems.length;
 
   return (
-    <div className="flex items-center justify-center h-full w-full p-1.5 sm:p-3 lg:p-4 overflow-hidden">
-      <div className="flex w-full max-w-[1440px] h-full overflow-hidden relative rounded-xl sm:rounded-2xl border border-border bg-bg-card shadow-[0_12px_36px_rgba(0,0,0,0.07)]">
+    <div className="flex items-stretch lg:items-center justify-center h-full w-full p-0 sm:p-2 lg:p-4 overflow-hidden">
+      <div className="flex w-full max-w-[1440px] h-full min-h-0 overflow-hidden relative sm:rounded-2xl sm:border sm:border-border bg-bg-card sm:shadow-[0_12px_36px_rgba(0,0,0,0.07)]">
       {/* ── Desktop layout (lg+): 3-panel side by side ── */}
       {/* Category sidebar — hidden on mobile, visible on lg+ */}
       <div className="hidden lg:flex">
@@ -185,7 +206,7 @@ export default function BillingPage() {
       )}
 
       {/* Center: Product grid — full width on mobile when products tab active, flex-1 on desktop */}
-      <div className={`flex-1 flex flex-col min-w-0 ${mobilePanel === "bill" ? "hidden lg:flex" : "flex"}`}>
+      <div className={`flex-1 flex flex-col min-w-0 min-h-0 ${mobilePanel === "bill" ? "hidden lg:flex" : "flex"}`}>
         {/* Mobile toolbar above product grid */}
         <div className="lg:hidden flex items-center gap-2 px-3 py-2 border-b border-border bg-bg-secondary">
           <button onClick={() => setShowCategorySidebar(true)}
@@ -212,7 +233,7 @@ export default function BillingPage() {
       </div>
 
       {/* Right: Bill panel — hidden on mobile when products tab active */}
-      <div className={`${mobilePanel === "products" ? "hidden lg:flex" : "flex"} w-full lg:w-80 xl:w-96 shrink-0 flex-col`}>
+      <div className={`${mobilePanel === "products" ? "hidden lg:flex" : "flex"} w-full lg:w-80 xl:w-96 shrink-0 flex-col min-h-0 h-full overflow-hidden`}>
         {/* Mobile back button */}
         <div className="lg:hidden flex items-center gap-2 px-3 py-2 border-b border-border bg-bg-secondary">
           <button onClick={() => setMobilePanel("products")}

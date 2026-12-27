@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { updateCatalogCache } from "@/lib/offline/catalog";
+import { updateCatalogCache, getCachedCategories, getCachedProducts } from "@/lib/offline/catalog";
 import { useToast } from "@/components/ui/toast-provider";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -31,12 +31,12 @@ export function InstallAppCard() {
       const { getDB } = await import("@/lib/offline/db");
       const db = getDB();
       const [prods, cats, pending] = await Promise.all([
-        db.products.count(),
-        db.categories.count(),
+        getCachedProducts(),
+        getCachedCategories(),
         db.syncQueue.where("status").anyOf(["pending", "retry_required"]).count(),
       ]);
-      setCachedProducts(prods);
-      setCachedCategories(cats);
+      setCachedProducts(prods.length);
+      setCachedCategories(cats.length);
       setPendingSync(pending);
     } catch {
       // IndexedDB unavailable

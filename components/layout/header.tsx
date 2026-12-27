@@ -45,9 +45,9 @@ export function Header({ status = {}, onSyncNow, onMenuToggle, title, syncing = 
   }, []);
 
   return (
-    <header className="clay-card flex items-center justify-between h-14 px-4 rounded-xl shrink-0">
+    <header className="clay-card flex items-center justify-between h-12 sm:h-14 px-2.5 sm:px-4 rounded-none sm:rounded-xl shrink-0 border-x-0 sm:border-x overflow-hidden">
       {/* Hamburger menu toggle + Page title */}
-      <div className="flex items-center gap-3 min-w-0 mr-4">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 mr-2">
         {onMenuToggle && (
           <button
             type="button"
@@ -59,12 +59,12 @@ export function Header({ status = {}, onSyncNow, onMenuToggle, title, syncing = 
           </button>
         )}
         {title && (
-          <h1 className="text-base font-semibold text-text-primary tracking-tight truncate">{title}</h1>
+          <h1 className="text-sm sm:text-base font-semibold text-text-primary tracking-tight truncate">{title}</h1>
         )}
       </div>
 
       {/* Status indicators */}
-      <div className="flex items-center gap-2.5 ml-auto">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 ml-auto shrink-0">
         {/* Network status */}
         <div
           className={cn(
