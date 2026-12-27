@@ -122,7 +122,6 @@ export function AppShell({ children, title }: AppShellProps) {
       } finally {
         setAuthChecked(true);
       }
-      }
     }
     loadCashier();
   }, []);
@@ -183,6 +182,19 @@ export function AppShell({ children, title }: AppShellProps) {
     }, 15_000);
     return () => clearInterval(id);
   }, [pendingOrders]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Register Service Worker globally for offline app shell & background sync
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "SYNC_REQUESTED" && navigator.onLine) {
+        runSyncNow(true);
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="flex h-screen overflow-hidden bg-bg-main">

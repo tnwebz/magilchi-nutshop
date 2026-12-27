@@ -1,13 +1,14 @@
 {
-  "name": "NutShop POS",
-  "short_name": "NutShop",
-  "description": "Retail POS and inventory management for nuts and dry fruits",
+  "name": "Magilchi Nut POS",
+  "short_name": "Magilchi POS",
+  "description": "Offline-first retail POS and inventory management for Magilchi Nut (Android & Desktop)",
   "start_url": "/billing",
+  "scope": "/",
   "display": "standalone",
-  "orientation": "landscape",
-  "theme_color": "#302219",
-  "background_color": "#F5F2EC",
-  "categories": ["business", "utilities"],
+  "orientation": "any",
+  "theme_color": "#0F172A",
+  "background_color": "#F8FAFC",
+  "categories": ["business", "finance", "productivity"],
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -26,6 +27,21 @@
     {
       "name": "New Bill",
       "url": "/billing",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Products",
+      "url": "/products",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Inventory",
+      "url": "/inventory",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Analytics",
+      "url": "/analytics",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }
   ]

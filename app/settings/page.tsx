@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { Save, Bluetooth, RefreshCw, Printer, Download, Upload, ShieldAlert } from "lucide-react";
+import { InstallAppCard } from "@/components/settings/install-app-card";
 
 function BackupTab() {
   const [password, setPassword] = useState("");
@@ -298,15 +299,16 @@ export default function SettingsPage() {
   useEffect(() => { loadSettings(); loadDeviceInfo(); }, []);
 
   return (
-    <div className="p-4 max-w-3xl space-y-4">
+    <div className="p-4 max-w-4xl space-y-4">
       <h1 className="text-lg font-bold text-text-primary">Settings</h1>
 
       <Tabs defaultValue="shop">
-        <TabsList>
+        <TabsList className="flex flex-wrap h-auto gap-1 w-full">
           <TabsTrigger value="shop">Shop Profile</TabsTrigger>
           <TabsTrigger value="billing">Billing</TabsTrigger>
           <TabsTrigger value="printer">Printer</TabsTrigger>
           <TabsTrigger value="devices">Devices & Sync</TabsTrigger>
+          <TabsTrigger value="app">Download App</TabsTrigger>
           <TabsTrigger value="staff">Staff</TabsTrigger>
           <TabsTrigger value="backup">Backup</TabsTrigger>
         </TabsList>
@@ -493,6 +495,11 @@ export default function SettingsPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* Download App (Offline Android & Desktop) */}
+        <TabsContent value="app">
+          <InstallAppCard />
         </TabsContent>
 
         {/* Staff */}
